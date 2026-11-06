@@ -780,6 +780,81 @@ public class BuildingGrain : Grain, IBuildingGrain
             ? document
             : throw new KeyNotFoundException($"Document '{documentId}' not found");
 
+    public Task<List<DeadlineInfo>> GetDeadlinesAsync()
+    {
+        var now = DateTime.UtcNow;
+        var deadlines = _state.State.Deadlines.Values
+            .OrderBy(d => d.CompletedAt is null ? 0 : 1)
+            .ThenBy(d => d.CompletedAt is null ? d.DueAt : DateTime.MaxValue)
+            .ThenByDescending(d => d.CompletedAt)
+            .Select(MapDeadline)
+            .ToList();
+        return Task.FromResult(deadlines);
+    }
+
+    public async Task AddDeadlineAsync(DeadlineInfo deadline)
+    {
+        if (string.IsNullOrWhiteSpace(deadline.Title))
+            throw new ArgumentException("The deadline needs a title.", nameof(deadline));
+        if (deadline.DueAtUtc < new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+            throw new ArgumentException("The deadline needs a valid due date.", nameof(deadline));
+
+        var id = deadline.Id == Guid.Empty ? Guid.NewGuid() : deadline.Id;
+        _state.State.Deadlines[id] = new DeadlineState
+        {
+            Id = id,
+            Title = deadline.Title.Trim(),
+            Description = string.IsNullOrWhiteSpace(deadline.Description) ? null : deadline.Description.Trim(),
+            LegalBasis = string.IsNullOrWhiteSpace(deadline.LegalBasis) ? null : deadline.LegalBasis.Trim(),
+            DueAt = deadline.DueAtUtc,
+            IsCustom = deadline.IsCustom,
+            CreatedBy = deadline.CreatedBy,
+            CreatedByName = deadline.CreatedByName,
+            CreatedAt = deadline.CreatedAt == default ? DateTime.UtcNow : deadline.CreatedAt
+        };
+        _state.State.UpdatedAt = DateTime.UtcNow;
+        await _state.WriteStateAsync();
+    }
+
+    public async Task CompleteDeadlineAsync(Guid deadlineId, DateTime completedAtUtc)
+    {
+        var deadline = FindDeadline(deadlineId);
+        if (deadline.CompletedAt is not null)
+            return;
+
+        deadline.CompletedAt = completedAtUtc == default ? DateTime.UtcNow : completedAtUtc;
+        _state.State.UpdatedAt = DateTime.UtcNow;
+        await _state.WriteStateAsync();
+    }
+
+    public async Task<DeadlineInfo> RemoveDeadlineAsync(Guid deadlineId)
+    {
+        var deadline = FindDeadline(deadlineId);
+        _state.State.Deadlines.Remove(deadlineId);
+        _state.State.UpdatedAt = DateTime.UtcNow;
+        await _state.WriteStateAsync();
+        return MapDeadline(deadline);
+    }
+
+    private DeadlineState FindDeadline(Guid deadlineId) =>
+        _state.State.Deadlines.TryGetValue(deadlineId, out var deadline)
+            ? deadline
+            : throw new KeyNotFoundException($"Deadline '{deadlineId}' not found");
+
+    private static DeadlineInfo MapDeadline(DeadlineState d) => new()
+    {
+        Id = d.Id,
+        Title = d.Title,
+        Description = d.Description,
+        LegalBasis = d.LegalBasis,
+        DueAtUtc = d.DueAt,
+        IsCustom = d.IsCustom,
+        CompletedAtUtc = d.CompletedAt,
+        CreatedBy = d.CreatedBy,
+        CreatedByName = d.CreatedByName,
+        CreatedAt = d.CreatedAt
+    };
+
     private static DocumentInfo MapDocument(DocumentState d) => new()
     {
         Id = d.Id,
@@ -1102,6 +1177,7 @@ public class BuildingAggregateState
     [Id(20)] public List<FeeStructureState> FeeStructures { get; set; } = new();
 
     [Id(21)] public Dictionary<Guid, DocumentState> Documents { get; set; } = new();
+    [Id(22)] public Dictionary<Guid, DeadlineState> Deadlines { get; set; } = new();
 
     [Id(30)] public int WorkOrderYear { get; set; }
     [Id(31)] public int WorkOrderSequence { get; set; }

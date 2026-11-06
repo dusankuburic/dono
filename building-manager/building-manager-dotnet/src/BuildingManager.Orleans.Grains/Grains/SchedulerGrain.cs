@@ -78,6 +78,13 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
             foreach (var key in finished)
                 _state.State.AssemblyReminderStage.Remove(key);
         }
+        if (_state.State.DeadlineReminderStage.Count > 1_000)
+        {
+            var finished = _state.State.DeadlineReminderStage
+                .Where(kv => kv.Value >= DeadlineDone).Select(kv => kv.Key).ToList();
+            foreach (var key in finished)
+                _state.State.DeadlineReminderStage.Remove(key);
+        }
         await _state.WriteStateAsync();
     }
 
@@ -144,31 +151,79 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
                         && w.CreatedAt.AddHours(48) < now)
             .ToList();
 
-        if (overdueKeys.Count == 0 && breachedEmergencies.Count == 0)
-            return;
-
-        var managers = await ManagerMembersAsync(buildingId);
-        foreach (var email in managers)
+        if (overdueKeys.Count > 0 || breachedEmergencies.Count > 0)
         {
-            if (overdueKeys.Count > 0)
+            var managers = await ManagerMembersAsync(buildingId);
+            foreach (var email in managers)
             {
-                var keys = string.Join("\n", overdueKeys.Take(5).Select(k =>
-                    $"Key {k.Identifier}{(string.IsNullOrEmpty(k.UnitNumber) ? "" : $" (unit {k.UnitNumber})")} to " +
-                    $"{k.CurrentCheckout?.RecipientName}, was due {k.CurrentCheckout?.ExpectedReturn:dd.MM.yyyy}"));
-                await AddNotificationAsync(email, buildingId, NotificationType.WorkOrder,
-                    overdueKeys.Count == 1 ? "1 key is overdue for return" : $"{overdueKeys.Count} keys are overdue for return",
-                    keys, "/keys");
-            }
+                if (overdueKeys.Count > 0)
+                {
+                    var keys = string.Join("\n", overdueKeys.Take(5).Select(k =>
+                        $"Key {k.Identifier}{(string.IsNullOrEmpty(k.UnitNumber) ? "" : $" (unit {k.UnitNumber})")} to " +
+                        $"{k.CurrentCheckout?.RecipientName}, was due {k.CurrentCheckout?.ExpectedReturn:dd.MM.yyyy}"));
+                    await AddNotificationAsync(email, buildingId, NotificationType.WorkOrder,
+                        overdueKeys.Count == 1 ? "1 key is overdue for return" : $"{overdueKeys.Count} keys are overdue for return",
+                        keys, "/keys");
+                }
 
-            if (breachedEmergencies.Count > 0)
-            {
-                var emergencies = string.Join("\n", breachedEmergencies.Take(5).Select(w =>
-                    $"{w.ReferenceNumber}: {w.Title} (opened {w.CreatedAt:dd.MM.yyyy})"));
-                await AddNotificationAsync(email, buildingId, NotificationType.WorkOrder,
-                    "Emergency past the 48-hour deadline", emergencies, "/workorders");
+                if (breachedEmergencies.Count > 0)
+                {
+                    var emergencies = string.Join("\n", breachedEmergencies.Take(5).Select(w =>
+                        $"{w.ReferenceNumber}: {w.Title} (opened {w.CreatedAt:dd.MM.yyyy})"));
+                    await AddNotificationAsync(email, buildingId, NotificationType.WorkOrder,
+                        "Emergency past the 48-hour deadline", emergencies, "/workorders");
+                }
             }
         }
+
+        await SendDeadlineRemindersAsync(building, buildingId, now);
     }
+
+    /// <summary>
+    /// UC-012: reminders 7 days, 3 days and 1 day (or less) before a deadline's
+    /// due date, then an escalated overdue notice — each sent once, tracked per
+    /// deadline with a monotonically advancing stage like assembly reminders.
+    /// </summary>
+    private async Task SendDeadlineRemindersAsync(IBuildingGrain building, string buildingId, DateTime now)
+    {
+        var stages = _state.State.DeadlineReminderStage;
+        foreach (var deadline in await building.GetDeadlinesAsync())
+        {
+            var key = $"{buildingId}|{deadline.Id}";
+
+            if (deadline.CompletedAtUtc is not null)
+            {
+                stages[key] = DeadlineDone;
+                continue;
+            }
+
+            var target = deadline.DueAtUtc <= now ? DeadlineOverdue
+                : deadline.DueAtUtc - now <= TimeSpan.FromDays(1) ? DeadlineOneDay
+                : deadline.DueAtUtc - now <= TimeSpan.FromDays(3) ? DeadlineThreeDays
+                : deadline.DueAtUtc - now <= TimeSpan.FromDays(7) ? DeadlineSevenDays
+                : 0;
+
+            if (target is 0 or DeadlineDone || target <= stages.GetValueOrDefault(key))
+                continue;
+
+            var when = target == DeadlineOverdue
+                ? $"OVERDUE (was due {deadline.DueAtUtc:dd.MM.yyyy})"
+                : $"due {deadline.DueAtUtc:dd.MM.yyyy} ({(deadline.DueAtUtc - now).Days} days left)";
+            foreach (var email in await ManagerMembersAsync(buildingId))
+            {
+                await AddNotificationAsync(email, buildingId, NotificationType.System,
+                    $"Deadline {when}: {deadline.Title}",
+                    deadline.LegalBasis, "/deadlines");
+            }
+            stages[key] = target;
+        }
+    }
+
+    private const int DeadlineSevenDays = 1;
+    private const int DeadlineThreeDays = 2;
+    private const int DeadlineOneDay = 3;
+    private const int DeadlineOverdue = 4;
+    private const int DeadlineDone = 5;
 
     private const int TwoDays = 2;
     private const int OneDayOrToday = 3;
@@ -234,4 +289,7 @@ public class SchedulerState
         [Id(0)] public DateTime? LastDailyPassUtc { get; set; }
 
         [Id(1)] public Dictionary<string, int> AssemblyReminderStage { get; set; } = new();
+
+        /// <summary>Highest reminder stage sent per deadline, keyed "{buildingId}|{deadlineId}".</summary>
+        [Id(2)] public Dictionary<string, int> DeadlineReminderStage { get; set; } = new();
 }

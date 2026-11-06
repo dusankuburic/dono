@@ -45,6 +45,18 @@ public interface IBuildingGrain : IGrainWithStringKey
     Task AddDocumentAsync(DocumentInfo document);
     Task<DocumentInfo> RemoveDocumentAsync(Guid documentId);
 
+    /// <summary>All deadlines: open ones soonest due first, then completed (newest completion first).</summary>
+    Task<List<DeadlineInfo>> GetDeadlinesAsync();
+
+    /// <summary>Stores a statutory or custom deadline. Throws ArgumentException without a title or a valid due date.</summary>
+    Task AddDeadlineAsync(DeadlineInfo deadline);
+
+    /// <summary>Marks the deadline done; a done deadline stops reminding.</summary>
+    Task CompleteDeadlineAsync(Guid deadlineId, DateTime completedAtUtc);
+
+    /// <summary>Deletes the deadline's record and returns it.</summary>
+    Task<DeadlineInfo> RemoveDeadlineAsync(Guid deadlineId);
+
     Task<FinancialSummary> GetFinancialSummaryAsync(DateTime? from = null, DateTime? to = null);
     Task RecordPaymentAsync(PaymentInfo payment);
     Task RecordExpenseAsync(ExpenseInfo expense);
@@ -243,6 +255,30 @@ public record DocumentInfo
     [Id(7)] public Guid UploadedBy { get; init; }
     [Id(8)] public string? UploadedByName { get; init; }
     [Id(9)] public DateTime UploadedAt { get; init; }
+}
+
+/// <summary>
+/// A statutory or custom legal deadline (UC-012). "Overdue" is not stored —
+/// it is any uncompleted deadline past its due date.
+/// </summary>
+[GenerateSerializer]
+public record DeadlineInfo
+{
+    [Id(0)] public Guid Id { get; init; }
+    [Id(1)][MaxLength(200)]
+    public string Title { get; init; } = string.Empty;
+    [Id(2)][MaxLength(2000)]
+    public string? Description { get; init; }
+    /// <summary>The law or article the deadline comes from, for statutory ones.</summary>
+    [Id(3)][MaxLength(200)]
+    public string? LegalBasis { get; init; }
+    [Id(4)] public DateTime DueAtUtc { get; init; }
+    /// <summary>False for deadlines created from the statutory templates.</summary>
+    [Id(5)] public bool IsCustom { get; init; }
+    [Id(6)] public DateTime? CompletedAtUtc { get; init; }
+    [Id(7)] public Guid CreatedBy { get; init; }
+    [Id(8)] public string? CreatedByName { get; init; }
+    [Id(9)] public DateTime CreatedAt { get; init; }
 }
 
 [GenerateSerializer]

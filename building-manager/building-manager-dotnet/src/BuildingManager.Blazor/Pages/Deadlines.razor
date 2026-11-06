@@ -1,0 +1,316 @@
+@page "/deadlines"
+@inject IDeadlineService DeadlineService
+@inject IBuildingSelectionService BuildingSelection
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+
+<PageTitle>Deadlines</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4">
+    <MudText Typo="Typo.h3">Deadlines</MudText>
+    @if (!_adding && _buildingId is not null)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAdd">
+            Add deadline
+        </MudButton>
+    }
+</MudStack>
+
+@if (_noBuildings)
+{
+    <MudAlert Severity="Severity.Info">
+        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+    </MudAlert>
+}
+else if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (!_canManage)
+{
+    <MudAlert Severity="Severity.Info">Legal deadlines are visible to managers only.</MudAlert>
+}
+else
+{
+    @if (_open.Count > 0 || _completed.Count > 0)
+    {
+        <MudStack Row="true" Spacing="2" Class="mb-4">
+            <MudChip Color="@Color.Error">@(Overdue.Count) overdue</MudChip>
+            <MudChip Color="@Color.Warning">@(_open.Count - Overdue.Count) upcoming</MudChip>
+        </MudStack>
+    }
+
+    @if (_adding)
+    {
+        <MudPaper Class="pa-4 mb-4" Elevation="4">
+            <MudText Typo="Typo.h6" Class="mb-2">Add deadline</MudText>
+            <MudGrid>
+                <MudItem xs="12" md="5">
+                    <MudSelect T="DeadlineTemplate" Value="_template" ValueChanged="OnTemplateChanged"
+                               Label="Statutory template" Clearable="true" Placeholder="Custom deadline">
+                        @foreach (var template in DeadlineTemplates.Statutory)
+                        {
+                            <MudSelectItem Value="@template">@template.Title</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" md="7">
+                    <MudTextField @bind-Value="_title" Label="Title" MaxLength="200" Counter="200" Immediate="true" />
+                </MudItem>
+                <MudItem xs="12" md="4">
+                    <MudDatePicker @bind-Date="_dueDate" Label="Due" MinDate="DateTime.Today" DateFormat="yyyy-MM-dd" />
+                </MudItem>
+                <MudItem xs="12" md="8">
+                    <MudTextField @bind-Value="_legalBasis" Label="Legal basis (optional)" MaxLength="200" Immediate="true" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_description" Label="Notes (optional)" MaxLength="2000" Immediate="true" />
+                </MudItem>
+            </MudGrid>
+            @if (_formError is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_formError</MudAlert>
+            }
+            <MudStack Row="true" Spacing="2" Class="mt-4">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_busy" OnClick="Save">Add deadline</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@_busy" OnClick="@(() => _adding = false)">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="@(() => _error = null)">@_error</MudAlert>
+    }
+
+    <MudTable Items="@_open" Hover="true" Breakpoint="Breakpoint.Sm" Loading="@_loading">
+        <HeaderContent>
+            <MudTh>Deadline</MudTh>
+            <MudTh>Legal basis</MudTh>
+            <MudTh>Due</MudTh>
+            <MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            @{ var (statusText, statusColor) = Status(context); }
+            <MudTd DataLabel="Deadline">
+                @context.Title
+                @if (!string.IsNullOrWhiteSpace(context.Description))
+                {
+                    <MudText Typo="Typo.caption">@context.Description</MudText>
+                }
+            </MudTd>
+            <MudTd DataLabel="Legal basis">@(context.LegalBasis ?? "-")</MudTd>
+            <MudTd DataLabel="Due">
+                @context.DueAtUtc.ToLocalTime().ToString("yyyy-MM-dd")
+                <MudChip Size="Size.Small" Color="@statusColor" Class="ml-1">@statusText</MudChip>
+            </MudTd>
+            <MudTd Style="text-align: right; white-space: nowrap;">
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Success" Disabled="@_busy"
+                           OnClick="@(() => Complete(context))">Done</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="@_busy"
+                           OnClick="@(() => Remove(context))">Delete</MudButton>
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudTd Colspan="4" Class="pa-4" Align="Align.Center">No open deadlines — a calm month.</MudTd>
+        </NoRecordsContent>
+    </MudTable>
+
+    @if (_completed.Count > 0)
+    {
+        <MudText Typo="Typo.h6" Class="mt-8 mb-2">Completed</MudText>
+        <MudTable Items="@_completed" Dense="true" Hover="true" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>Deadline</MudTh>
+                <MudTh>Due</MudTh>
+                <MudTh>Completed</MudTh>
+                <MudTh></MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Deadline">@context.Title</MudTd>
+                <MudTd DataLabel="Due">@context.DueAtUtc.ToLocalTime().ToString("yyyy-MM-dd")</MudTd>
+                <MudTd DataLabel="Completed">@context.CompletedAtUtc?.ToLocalTime().ToString("yyyy-MM-dd")</MudTd>
+                <MudTd Style="text-align: right;">
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="@_busy"
+                               OnClick="@(() => Remove(context))">Delete</MudButton>
+                </MudTd>
+            </RowTemplate>
+        </MudTable>
+    }
+}
+
+@code {
+    private string? _buildingId;
+    private bool _noBuildings;
+    private bool _canManage = true;
+    private List<DeadlineInfo> _open = new();
+    private List<DeadlineInfo> _completed = new();
+    private bool _loading = true;
+    private bool _busy;
+    private string? _error;
+
+    private bool _adding;
+    private DeadlineTemplate? _template;
+    private string _title = string.Empty;
+    private string? _legalBasis;
+    private string? _description;
+    private DateTime? _dueDate = DateTime.Today.AddDays(7);
+    private string? _formError;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthState { get; set; }
+
+    private List<DeadlineInfo> Overdue => _open.Where(d => d.DueAtUtc <= DateTime.UtcNow).ToList();
+
+    private (string Text, Color Color) Status(DeadlineInfo deadline)
+    {
+        var until = deadline.DueAtUtc - DateTime.UtcNow;
+        if (until <= TimeSpan.Zero)
+        {
+            return ("Overdue", Color.Error);
+        }
+
+        return until.Days switch
+        {
+            <= 1 => ("Due tomorrow", Color.Error),
+            <= 3 => ($"Due in {until.Days} days", Color.Warning),
+            <= 7 => ($"Due in {until.Days} days", Color.Info),
+            _ => ($"Due in {until.Days} days", Color.Default)
+        };
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is not null)
+        {
+            _canManage = UserRoles.CanManage((await AuthState).User);
+        }
+
+        _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+        if (_buildingId is null)
+        {
+            _noBuildings = true;
+            _loading = false;
+            return;
+        }
+
+        await Reload();
+    }
+
+    private async Task Reload()
+    {
+        try
+        {
+            var deadlines = await DeadlineService.GetAsync(_buildingId!);
+            _open = deadlines.Where(d => d.CompletedAtUtc is null).ToList();
+            _completed = deadlines.Where(d => d.CompletedAtUtc is not null).ToList();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void StartAdd()
+    {
+        _adding = true;
+        _template = null;
+        _title = string.Empty;
+        _legalBasis = null;
+        _description = null;
+        _dueDate = DateTime.Today.AddDays(7);
+        _formError = null;
+    }
+
+    private void OnTemplateChanged(DeadlineTemplate? template)
+    {
+        _template = template;
+        if (template is null)
+        {
+            return;
+        }
+
+        _title = template.Title;
+        _legalBasis = template.LegalBasis;
+        _dueDate = template.SuggestedDue(DateTime.Today);
+    }
+
+    private async Task Save()
+    {
+        _formError = null;
+        if (string.IsNullOrWhiteSpace(_title) || _dueDate is not { } due)
+        {
+            _formError = "Enter a title and a due date.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await DeadlineService.AddAsync(_buildingId!, _title.Trim(),
+                string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
+                string.IsNullOrWhiteSpace(_legalBasis) ? null : _legalBasis.Trim(),
+                DateTime.SpecifyKind(due.Date.AddHours(12), DateTimeKind.Local).ToUniversalTime(),
+                _template is null);
+            Snackbar.Add("Deadline added", Severity.Success);
+            _adding = false;
+            await Reload();
+        }
+        catch (Exception ex)
+        {
+            _formError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Complete(DeadlineInfo deadline)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await DeadlineService.CompleteAsync(_buildingId!, deadline.Id);
+            Snackbar.Add($"\"{deadline.Title}\" completed", Severity.Success);
+            await Reload();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Remove(DeadlineInfo deadline)
+    {
+        if (await DialogService.ShowMessageBox("Delete deadline",
+                $"Delete \"{deadline.Title}\"?", yesText: "Delete", cancelText: "Back") == true)
+        {
+            _busy = true;
+            _error = null;
+            try
+            {
+                await DeadlineService.RemoveAsync(_buildingId!, deadline.Id);
+                Snackbar.Add("Deadline deleted", Severity.Success);
+                await Reload();
+            }
+            catch (Exception ex)
+            {
+                _error = ex.Message;
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+    }
+}

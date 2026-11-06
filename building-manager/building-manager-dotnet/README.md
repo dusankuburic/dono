@@ -274,10 +274,27 @@ on startup so the reminder is registered):
   assembly per day, tracked per assembly);
 - daily digest for managers: keys past their expected return
   (UC-002) and emergency work orders past the 48-hour deadline (UC-023),
-  matched to member accounts with a management role.
+  matched to member accounts with a management role;
+- deadline reminders (UC-012): 7 days, 3 days and 1 day before a legal
+  deadline is due, then an escalated overdue notice — each sent once per
+  deadline, tracked with advancing stages like the assembly reminders.
 
 Any caller can trigger a pass with `RunSweepAsync()` (used by tests). Payment
-reminders (UC-008) and deadline tracking (UC-012) are later phases.
+reminders (UC-008) are a later phase.
+
+### Legal deadlines
+
+`/api/buildings/{id}/deadlines` (Blazor: **Deadlines**, managers only).
+Statutory deadlines from the Law on Housing are offered as templates that
+pre-fill the form (maintenance program — end of February, semi-annual report,
+insurance renewal, first assembly — 60 days, community registration — 15 days,
+registration update, tenant data — 30 days, appeal — 8 days); anything else is
+a custom deadline. Deadlines carry a legal basis, due date and notes; `POST
+.../{id}/complete` records completion, which stops the reminders. The page
+shows open deadlines soonest-first with overdue/upcoming chips and counts,
+plus a completed list; the scheduler reminds managers at 7/3/1 days and on
+breach (see Background jobs). Per-deadline in-progress/blocked workflow states
+and cross-building portfolio views are not implemented yet.
 
 ### Documents
 

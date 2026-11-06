@@ -123,6 +123,21 @@ public class DocumentState
 }
 
 [GenerateSerializer]
+public class DeadlineState
+{
+    [Id(0)] public Guid Id { get; set; }
+    [Id(1)] public string Title { get; set; } = string.Empty;
+    [Id(2)] public string? Description { get; set; }
+    [Id(3)] public string? LegalBasis { get; set; }
+    [Id(4)] public DateTime DueAt { get; set; }
+    [Id(5)] public bool IsCustom { get; set; }
+    [Id(6)] public DateTime? CompletedAt { get; set; }
+    [Id(7)] public Guid CreatedBy { get; set; }
+    [Id(8)] public string? CreatedByName { get; set; }
+    [Id(9)] public DateTime CreatedAt { get; set; }
+}
+
+[GenerateSerializer]
 public class PaymentState
 {
     [Id(0)] public Guid Id { get; set; }
