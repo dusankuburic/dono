@@ -176,3 +176,22 @@ public class FeeStructureState
     [Id(3)] public DateTime EffectiveFrom { get; set; }
     [Id(4)] public bool IsActive { get; set; } = true;
 }
+
+[GenerateSerializer]
+public class CommunityRegistrationState
+{
+    [Id(0)] public CommunityRegistrationStatus Status { get; set; } = CommunityRegistrationStatus.NotStarted;
+    [Id(1)] public string LegalName { get; set; } = string.Empty;
+    [Id(2)] public string? ManagerName { get; set; }
+    [Id(3)] public string? ManagerIdNumber { get; set; }
+    [Id(4)] public DateTime? FirstAssemblyDateUtc { get; set; }
+    [Id(5)] public string? AssemblyDecisionNumber { get; set; }
+    [Id(6)] public DateTime? SubmittedAtUtc { get; set; }
+    [Id(7)] public DateTime? RegisteredAtUtc { get; set; }
+    [Id(8)] public string? RegistrationNumber { get; set; }
+    [Id(9)] public string? TaxId { get; set; }
+    [Id(10)] public string? BankAccount { get; set; }
+    [Id(11)] public string? RejectionReason { get; set; }
+    [Id(12)] public string? Notes { get; set; }
+    [Id(13)] public DateTime UpdatedAtUtc { get; set; }
+}

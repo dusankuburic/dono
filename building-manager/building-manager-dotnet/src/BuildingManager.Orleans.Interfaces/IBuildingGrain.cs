@@ -60,6 +60,9 @@ public interface IBuildingGrain : IGrainWithStringKey
     Task<List<PaymentInfo>> GetUnitPaymentHistoryAsync(string unitNumber, int months = 12);
     Task SetFeeStructureAsync(FeeStructureInfo fee);
     Task<List<FeeStructureInfo>> GetFeeStructuresAsync();
+
+    Task<CommunityRegistrationInfo> GetRegistrationAsync();
+    Task<CommunityRegistrationInfo> UpdateRegistrationAsync(CommunityRegistrationRequest request);
 }
 
 [GenerateSerializer]
@@ -375,4 +378,51 @@ public record ExpenseInfo
     [Id(3)] public ExpenseCategory Category { get; init; }
     [Id(4)] public string Description { get; init; } = string.Empty;
     [Id(5)] public string? Vendor { get; init; }
+}
+
+[GenerateSerializer]
+public record CommunityRegistrationInfo
+{
+    [Id(0)] public CommunityRegistrationStatus Status { get; init; }
+    [Id(1)] public string LegalName { get; init; } = string.Empty;
+    [Id(2)] public string? ManagerName { get; init; }
+    [Id(3)] public string? ManagerIdNumber { get; init; }
+    [Id(4)] public DateTime? FirstAssemblyDateUtc { get; init; }
+    [Id(5)] public DateTime? DeadlineAtUtc { get; init; }
+    [Id(6)] public string? AssemblyDecisionNumber { get; init; }
+    [Id(7)] public DateTime? SubmittedAtUtc { get; init; }
+    [Id(8)] public DateTime? RegisteredAtUtc { get; init; }
+    [Id(9)] public string? RegistrationNumber { get; init; }
+    [Id(10)] public string? TaxId { get; init; }
+    [Id(11)] public string? BankAccount { get; init; }
+    [Id(12)] public string? RejectionReason { get; init; }
+    [Id(13)] public string? Notes { get; init; }
+    [Id(14)] public DateTime? UpdatedAtUtc { get; init; }
+}
+
+[GenerateSerializer]
+public record CommunityRegistrationRequest
+{
+    [Id(0)] public CommunityRegistrationStatus Status { get; init; }
+    [Id(1)][MaxLength(200)]
+    public string? LegalName { get; init; }
+    [Id(2)][MaxLength(200)]
+    public string? ManagerName { get; init; }
+    [Id(3)][MaxLength(50)]
+    public string? ManagerIdNumber { get; init; }
+    [Id(4)] public DateTime? FirstAssemblyDateUtc { get; init; }
+    [Id(5)][MaxLength(100)]
+    public string? AssemblyDecisionNumber { get; init; }
+    [Id(6)] public DateTime? SubmittedAtUtc { get; init; }
+    [Id(7)] public DateTime? RegisteredAtUtc { get; init; }
+    [Id(8)][MaxLength(50)]
+    public string? RegistrationNumber { get; init; }
+    [Id(9)][MaxLength(50)]
+    public string? TaxId { get; init; }
+    [Id(10)][MaxLength(60)]
+    public string? BankAccount { get; init; }
+    [Id(11)][MaxLength(1000)]
+    public string? RejectionReason { get; init; }
+    [Id(12)][MaxLength(2000)]
+    public string? Notes { get; init; }
 }

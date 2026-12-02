@@ -20,14 +20,17 @@ public class BuildingsController : ControllerBase
     private readonly IGrainFactory _grainFactory;
     private readonly INotificationDispatcher _notifications;
     private readonly FinanceReportGenerator _financeReports;
+    private readonly CommunityRegistrationReportGenerator _registrationReports;
     private readonly IBuildingAccess _access;
 
     public BuildingsController(IGrainFactory grainFactory, INotificationDispatcher notifications,
-        FinanceReportGenerator financeReports, IBuildingAccess access)
+        FinanceReportGenerator financeReports, CommunityRegistrationReportGenerator registrationReports,
+        IBuildingAccess access)
     {
         _grainFactory = grainFactory;
         _notifications = notifications;
         _financeReports = financeReports;
+        _registrationReports = registrationReports;
         _access = access;
     }
 
@@ -749,6 +752,31 @@ public class BuildingsController : ControllerBase
             return Forbidden("Fee structures are visible to managers and owners.");
 
         return Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetFeeStructuresAsync());
+    }
+
+    [HttpGet("{buildingId}/registration")]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<CommunityRegistrationInfo>> GetRegistration(string buildingId) =>
+        Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetRegistrationAsync());
+
+    [HttpPut("{buildingId}/registration")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<CommunityRegistrationInfo>> UpdateRegistration(
+        string buildingId, [FromBody] CommunityRegistrationRequest request) =>
+        Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).UpdateRegistrationAsync(request));
+
+    [HttpGet("{buildingId}/registration/pdf")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<IActionResult> GetRegistrationApplicationPdf(string buildingId)
+    {
+        var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
+        var summary = await grain.GetSummaryAsync();
+        var info = await grain.GetInfoAsync();
+        var registration = await grain.GetRegistrationAsync();
+        var pdf = _registrationReports.ApplicationPdf(summary, info, registration);
+        return File(pdf, "application/pdf", $"sz-registration-{buildingId}.pdf");
     }
 
     [HttpGet("{buildingId}/role")]

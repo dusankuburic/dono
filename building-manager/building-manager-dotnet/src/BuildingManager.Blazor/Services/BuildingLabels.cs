@@ -44,6 +44,16 @@ public static class BuildingLabels
         _ => role.ToString()
     };
 
+    public static (string Text, Color Color) RegistrationStatus(CommunityRegistrationStatus status) => status switch
+    {
+        CommunityRegistrationStatus.NotStarted => ("Not started", Color.Default),
+        CommunityRegistrationStatus.DecisionAdopted => ("Decision adopted", Color.Info),
+        CommunityRegistrationStatus.Submitted => ("Submitted", Color.Warning),
+        CommunityRegistrationStatus.Registered => ("Registered", Color.Success),
+        CommunityRegistrationStatus.Rejected => ("Rejected", Color.Error),
+        _ => (status.ToString(), Color.Default)
+    };
+
     public static string KeyType(KeyType type) => type switch
     {
         Core.Enums.KeyType.EntranceMain => "Main entrance",

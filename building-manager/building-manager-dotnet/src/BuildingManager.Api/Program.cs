@@ -216,6 +216,7 @@ builder.Services.AddSingleton<INotificationEmailSender, NotificationEmailSender>
 builder.Services.AddScoped<INotificationDispatcher, NotificationDispatcher>();
 builder.Services.AddSingleton<AssemblyReportGenerator>();
 builder.Services.AddSingleton<FinanceReportGenerator>();
+builder.Services.AddSingleton<CommunityRegistrationReportGenerator>();
 builder.Services.AddHostedService<AdminSeeder>();
 
 var blobConnectionString = builder.Configuration["Storage:BlobConnectionString"];

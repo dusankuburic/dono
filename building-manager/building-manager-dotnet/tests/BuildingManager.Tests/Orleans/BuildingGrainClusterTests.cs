@@ -569,6 +569,54 @@ public class BuildingGrainClusterTests : IClassFixture<ClusterFixture>
     }
 
     [Fact]
+    public async Task Community_Registration_Auto_Names_Tracks_15_Day_Deadline_And_Validates_Milestones()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+
+        var initial = await grain.GetRegistrationAsync();
+        initial.Status.Should().Be(CommunityRegistrationStatus.NotStarted);
+        initial.LegalName.Should().Be("SZ Nemanjina 4");
+        initial.DeadlineAtUtc.Should().BeNull();
+
+        var assemblyDate = new DateTime(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc);
+        var adopted = await grain.UpdateRegistrationAsync(new CommunityRegistrationRequest
+        {
+            Status = CommunityRegistrationStatus.DecisionAdopted,
+            ManagerName = "Marija Manager",
+            FirstAssemblyDateUtc = assemblyDate,
+            AssemblyDecisionNumber = "01/2026"
+        });
+        adopted.LegalName.Should().Be("SZ Nemanjina 4");
+        adopted.DeadlineAtUtc.Should().Be(assemblyDate.AddDays(15));
+
+        var missingMb = () => grain.UpdateRegistrationAsync(new CommunityRegistrationRequest
+        {
+            Status = CommunityRegistrationStatus.Registered
+        });
+        await missingMb.Should().ThrowAsync<ArgumentException>();
+
+        var missingReason = () => grain.UpdateRegistrationAsync(new CommunityRegistrationRequest
+        {
+            Status = CommunityRegistrationStatus.Rejected
+        });
+        await missingReason.Should().ThrowAsync<ArgumentException>();
+
+        var registered = await grain.UpdateRegistrationAsync(new CommunityRegistrationRequest
+        {
+            Status = CommunityRegistrationStatus.Registered,
+            FirstAssemblyDateUtc = assemblyDate,
+            RegistrationNumber = "17543210",
+            TaxId = "109876543",
+            BankAccount = "160-0000000123456-78"
+        });
+        registered.Status.Should().Be(CommunityRegistrationStatus.Registered);
+        registered.RegistrationNumber.Should().Be("17543210");
+        registered.TaxId.Should().Be("109876543");
+        registered.RegisteredAtUtc.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task FeeStructure_Validation()
     {
         var grain = GetBuildingGrain();

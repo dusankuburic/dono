@@ -46,6 +46,9 @@ public interface IBuildingService
     Task GrantAccessAsync(string buildingId, string email, UserRole role);
 
     Task RevokeAccessAsync(string buildingId, string email);
+
+    Task<CommunityRegistrationInfo> GetRegistrationAsync(string buildingId);
+    Task<CommunityRegistrationInfo> UpdateRegistrationAsync(string buildingId, CommunityRegistrationRequest request);
 }
 
 public record BuildingInfoRequest

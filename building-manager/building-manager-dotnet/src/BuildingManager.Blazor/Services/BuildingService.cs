@@ -258,4 +258,20 @@ public class BuildingService : IBuildingService
             $"{Building(buildingId)}/access/{Uri.EscapeDataString(email)}");
         await ApiErrors.EnsureSuccessAsync(response, "Could not revoke access.");
     }
+
+    public async Task<CommunityRegistrationInfo> GetRegistrationAsync(string buildingId)
+    {
+        var response = await _httpClient.GetAsync($"{Building(buildingId)}/registration");
+        await ApiErrors.EnsureSuccessAsync(response, "Could not load community registration.");
+        return await response.Content.ReadFromJsonAsync<CommunityRegistrationInfo>()
+            ?? new CommunityRegistrationInfo();
+    }
+
+    public async Task<CommunityRegistrationInfo> UpdateRegistrationAsync(string buildingId, CommunityRegistrationRequest request)
+    {
+        var response = await _httpClient.PutAsJsonAsync($"{Building(buildingId)}/registration", request);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not save community registration.");
+        return await response.Content.ReadFromJsonAsync<CommunityRegistrationInfo>()
+            ?? new CommunityRegistrationInfo();
+    }
 }

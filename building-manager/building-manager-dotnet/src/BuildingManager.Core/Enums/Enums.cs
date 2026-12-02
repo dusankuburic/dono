@@ -231,3 +231,12 @@ public enum BuildingRole
     Owner = 3,
     Tenant = 4
 }
+
+public enum CommunityRegistrationStatus
+{
+    NotStarted = 0,
+    DecisionAdopted = 1,
+    Submitted = 2,
+    Registered = 3,
+    Rejected = 4
+}

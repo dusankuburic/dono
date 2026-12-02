@@ -10,6 +10,7 @@ public interface IReportService
     Task<DownloadedDocument> GetAssemblyMinutesPdfAsync(string buildingId, Guid assemblyId);
     Task<DownloadedDocument> GetFeeStatusPdfAsync(string buildingId, int year, int month);
     Task<DownloadedDocument> GetFeeStatusExcelAsync(string buildingId, int year, int month);
+    Task<DownloadedDocument> GetRegistrationApplicationPdfAsync(string buildingId);
 }
 
 public class ReportService : IReportService
@@ -35,12 +36,16 @@ public class ReportService : IReportService
 
     public Task<DownloadedDocument> GetFeeStatusExcelAsync(string buildingId, int year, int month) =>
         DownloadAsync($"/api/buildings/{Uri.EscapeDataString(buildingId)}/finance/status/xlsx?year={year}&month={month}",
-            "Could not download the fee status.", "fee-status");
+            "Could not download the fee status.", "fee-status.xlsx");
+
+    public Task<DownloadedDocument> GetRegistrationApplicationPdfAsync(string buildingId) =>
+        DownloadAsync($"/api/buildings/{Uri.EscapeDataString(buildingId)}/registration/pdf",
+            "Could not download the registration application.", "sz-registration.pdf");
 
     private async Task<DownloadedDocument> DownloadAsync(string url, string fallbackMessage, string fallbackName)
     {
         var response = await _httpClient.GetAsync(url);
         await ApiErrors.EnsureSuccessAsync(response, fallbackMessage);
-        return await DownloadedDocument.FromAsync(response, "report");
+        return await DownloadedDocument.FromAsync(response, fallbackName);
     }
 }

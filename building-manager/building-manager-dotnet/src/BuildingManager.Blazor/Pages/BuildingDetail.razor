@@ -3,6 +3,8 @@
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
 @inject IBuildingAccessService Access
+@inject IReportService ReportService
+@inject IJSRuntime JS
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 
@@ -277,6 +279,130 @@ else
             </NoRecordsContent>
         </MudTable>
     }
+
+    @if (_registration is not null)
+    {
+        var (regLabel, regColor) = BuildingLabels.RegistrationStatus(_registration.Status);
+        <MudPaper Class="pa-4 mt-6" Elevation="2">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2" Style="flex-wrap: wrap;">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudText Typo="Typo.h5">Residential community registration</MudText>
+                    <MudChip Size="Size.Small" Color="@regColor">@regLabel</MudChip>
+                </MudStack>
+                @if (_canManage)
+                {
+                    <MudStack Row="true" Spacing="1">
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                                   Disabled="@_busy" OnClick="DownloadRegistrationPdf">Application PDF</MudButton>
+                        @if (_regForm is null)
+                        {
+                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Edit"
+                                       Disabled="@_busy" OnClick="StartEditRegistration">Update registration</MudButton>
+                        }
+                    </MudStack>
+                }
+            </MudStack>
+
+            @if (_registration.DeadlineAtUtc is { } regDeadline && _registration.Status is CommunityRegistrationStatus.DecisionAdopted or CommunityRegistrationStatus.Submitted)
+            {
+                var days = (regDeadline.ToLocalTime().Date - DateTime.Today).Days;
+                var severity = days < 0 ? Severity.Error : days <= 5 ? Severity.Warning : Severity.Info;
+                var msg = days < 0
+                    ? $"15-day statutory registration deadline passed {-days} day(s) ago ({regDeadline.ToLocalTime():yyyy-MM-dd})."
+                    : days == 0
+                        ? $"15-day statutory registration deadline is today ({regDeadline.ToLocalTime():yyyy-MM-dd})."
+                        : $"15-day statutory registration deadline: {regDeadline.ToLocalTime():yyyy-MM-dd} ({days} day(s) remaining).";
+                <MudAlert Severity="@severity" Dense="true" Class="mb-3">@msg</MudAlert>
+            }
+
+            @if (_registration.Status == CommunityRegistrationStatus.Rejected && !string.IsNullOrWhiteSpace(_registration.RejectionReason))
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">Rejection reason: @_registration.RejectionReason</MudAlert>
+            }
+
+            <MudGrid Class="mb-2">
+                <MudItem xs="12" sm="6" md="4">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Legal name</MudText>
+                    <MudText Typo="Typo.body2">@_registration.LegalName</MudText>
+                </MudItem>
+                <MudItem xs="6" sm="3" md="2">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">MB (Reg. no.)</MudText>
+                    <MudText Typo="Typo.body2">@(_registration.RegistrationNumber ?? "-")</MudText>
+                </MudItem>
+                <MudItem xs="6" sm="3" md="2">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">PIB (Tax ID)</MudText>
+                    <MudText Typo="Typo.body2">@(_registration.TaxId ?? "-")</MudText>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Bank account</MudText>
+                    <MudText Typo="Typo.body2">@(_registration.BankAccount ?? "-")</MudText>
+                </MudItem>
+            </MudGrid>
+
+            @if (_regForm is not null && _canManage)
+            {
+                <MudDivider Class="my-3" />
+                <MudGrid>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudSelect T="CommunityRegistrationStatus" @bind-Value="_regForm.Status" Label="Status">
+                            @foreach (var s in Enum.GetValues<CommunityRegistrationStatus>())
+                            {
+                                <MudSelectItem Value="@s">@BuildingLabels.RegistrationStatus(s).Text</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="8">
+                        <MudTextField @bind-Value="_regForm.LegalName" Label="Legal name" MaxLength="200" Immediate="true" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudTextField @bind-Value="_regForm.ManagerName" Label="Appointed manager name" MaxLength="200" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudTextField @bind-Value="_regForm.ManagerIdNumber" Label="Manager ID / License number" MaxLength="50" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudDatePicker @bind-Date="_regForm.FirstAssemblyDate" Label="First assembly date" DateFormat="yyyy-MM-dd" Clearable="true"
+                                       HelperText="Sets the 15-day statutory filing deadline" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudTextField @bind-Value="_regForm.AssemblyDecisionNumber" Label="Assembly decision number" MaxLength="100" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudTextField @bind-Value="_regForm.RegistrationNumber" Label="MB (Registration number)" MaxLength="50" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudTextField @bind-Value="_regForm.TaxId" Label="PIB (Tax ID)" MaxLength="50" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudTextField @bind-Value="_regForm.BankAccount" Label="Bank account" MaxLength="60" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudDatePicker @bind-Date="_regForm.SubmittedDate" Label="Submitted date" DateFormat="yyyy-MM-dd" Clearable="true" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudDatePicker @bind-Date="_regForm.RegisteredDate" Label="Registered date" DateFormat="yyyy-MM-dd" Clearable="true" />
+                    </MudItem>
+                    @if (_regForm.Status == CommunityRegistrationStatus.Rejected)
+                    {
+                        <MudItem xs="12">
+                            <MudTextField @bind-Value="_regForm.RejectionReason" Label="Rejection reason" MaxLength="1000" Immediate="true" />
+                        </MudItem>
+                    }
+                    <MudItem xs="12">
+                        <MudTextField @bind-Value="_regForm.Notes" Label="Notes (optional)" Lines="2" MaxLength="2000" />
+                    </MudItem>
+                </MudGrid>
+                @if (_regError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_regError</MudAlert>
+                }
+                <MudStack Row="true" Spacing="2" Class="mt-3">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_busy" OnClick="SaveRegistration">Save registration</MudButton>
+                    <MudButton Variant="Variant.Outlined" Disabled="@_busy" OnClick="@(() => { _regForm = null; _regError = null; })">Cancel</MudButton>
+                </MudStack>
+            }
+        </MudPaper>
+    }
 }
 
 @code {
@@ -297,6 +423,27 @@ else
     private string? _infoError;
     private UnitForm? _unitForm;
     private string? _unitError;
+
+    private CommunityRegistrationInfo? _registration;
+    private RegistrationForm? _regForm;
+    private string? _regError;
+
+    private sealed class RegistrationForm
+    {
+        public CommunityRegistrationStatus Status { get; set; }
+        public string? LegalName { get; set; }
+        public string? ManagerName { get; set; }
+        public string? ManagerIdNumber { get; set; }
+        public DateTime? FirstAssemblyDate { get; set; }
+        public string? AssemblyDecisionNumber { get; set; }
+        public DateTime? SubmittedDate { get; set; }
+        public DateTime? RegisteredDate { get; set; }
+        public string? RegistrationNumber { get; set; }
+        public string? TaxId { get; set; }
+        public string? BankAccount { get; set; }
+        public string? RejectionReason { get; set; }
+        public string? Notes { get; set; }
+    }
 
     private decimal TotalShares => _units.Sum(u => u.OwnershipShare);
 
@@ -354,6 +501,9 @@ else
         _infoError = null;
         _unitForm = null;
         _unitError = null;
+        _registration = null;
+        _regForm = null;
+        _regError = null;
         _members = new();
         _accessError = null;
         _canManage = false;
@@ -363,6 +513,7 @@ else
             _summary = await BuildingService.GetBuildingAsync(BuildingId);
             var units = await BuildingService.GetUnitsAsync(BuildingId);
             _units = units.ToList();
+            _registration = await BuildingService.GetRegistrationAsync(BuildingId);
 
             if (_summary is not null)
             {
@@ -617,4 +768,85 @@ else
             _accessBusy = false;
         }
     }
+
+    private void StartEditRegistration()
+    {
+        if (_registration is null)
+            return;
+        _regError = null;
+        _regForm = new RegistrationForm
+        {
+            Status = _registration.Status,
+            LegalName = _registration.LegalName,
+            ManagerName = _registration.ManagerName,
+            ManagerIdNumber = _registration.ManagerIdNumber,
+            FirstAssemblyDate = _registration.FirstAssemblyDateUtc?.ToLocalTime().Date,
+            AssemblyDecisionNumber = _registration.AssemblyDecisionNumber,
+            SubmittedDate = _registration.SubmittedAtUtc?.ToLocalTime().Date,
+            RegisteredDate = _registration.RegisteredAtUtc?.ToLocalTime().Date,
+            RegistrationNumber = _registration.RegistrationNumber,
+            TaxId = _registration.TaxId,
+            BankAccount = _registration.BankAccount,
+            RejectionReason = _registration.RejectionReason,
+            Notes = _registration.Notes
+        };
+    }
+
+    private async Task SaveRegistration()
+    {
+        if (_regForm is null)
+            return;
+
+        _busy = true;
+        _regError = null;
+        try
+        {
+            _registration = await BuildingService.UpdateRegistrationAsync(BuildingId, new CommunityRegistrationRequest
+            {
+                Status = _regForm.Status,
+                LegalName = _regForm.LegalName,
+                ManagerName = _regForm.ManagerName,
+                ManagerIdNumber = _regForm.ManagerIdNumber,
+                FirstAssemblyDateUtc = ToUtcNoon(_regForm.FirstAssemblyDate),
+                AssemblyDecisionNumber = _regForm.AssemblyDecisionNumber,
+                SubmittedAtUtc = ToUtcNoon(_regForm.SubmittedDate),
+                RegisteredAtUtc = ToUtcNoon(_regForm.RegisteredDate),
+                RegistrationNumber = _regForm.RegistrationNumber,
+                TaxId = _regForm.TaxId,
+                BankAccount = _regForm.BankAccount,
+                RejectionReason = _regForm.RejectionReason,
+                Notes = _regForm.Notes
+            });
+            _regForm = null;
+            Snackbar.Add("Community registration saved", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _regError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DownloadRegistrationPdf()
+    {
+        _busy = true;
+        try
+        {
+            await JS.SaveAsync(await ReportService.GetRegistrationApplicationPdfAsync(BuildingId));
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static DateTime? ToUtcNoon(DateTime? localDate) =>
+        localDate is { } d ? DateTime.SpecifyKind(d.Date.AddHours(12), DateTimeKind.Local).ToUniversalTime() : null;
 }

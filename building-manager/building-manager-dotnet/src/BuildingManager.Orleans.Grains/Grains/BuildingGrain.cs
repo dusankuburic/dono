@@ -1283,6 +1283,90 @@ public class BuildingGrain : Grain, IBuildingGrain
         return Task.FromResult(fees);
     }
 
+    public Task<CommunityRegistrationInfo> GetRegistrationAsync()
+    {
+        EnsureInitialized();
+        var reg = _state.State.Registration;
+        if (reg is null)
+        {
+            return Task.FromResult(new CommunityRegistrationInfo
+            {
+                Status = CommunityRegistrationStatus.NotStarted,
+                LegalName = DefaultCommunityName()
+            });
+        }
+
+        return Task.FromResult(MapRegistrationToInfo(reg));
+    }
+
+    public async Task<CommunityRegistrationInfo> UpdateRegistrationAsync(CommunityRegistrationRequest request)
+    {
+        EnsureInitialized();
+        if (!Enum.IsDefined(request.Status))
+            throw new ArgumentException("Unknown registration status.", nameof(request));
+
+        if (request.Status == CommunityRegistrationStatus.Rejected && string.IsNullOrWhiteSpace(request.RejectionReason))
+            throw new ArgumentException("Enter the reason why registration was rejected.", nameof(request));
+
+        if (request.Status == CommunityRegistrationStatus.Registered && string.IsNullOrWhiteSpace(request.RegistrationNumber))
+            throw new ArgumentException("Enter the registration number (MB) to mark the community registered.", nameof(request));
+
+        var now = DateTime.UtcNow;
+        DateTime? assemblyDate = request.FirstAssemblyDateUtc is { } ad ? UtcDateTime.Normalize(ad) : null;
+        DateTime? submittedAt = request.SubmittedAtUtc is { } sub ? UtcDateTime.Normalize(sub)
+            : request.Status == CommunityRegistrationStatus.Submitted ? _state.State.Registration?.SubmittedAtUtc ?? now : null;
+        DateTime? registeredAt = request.RegisteredAtUtc is { } regAt ? UtcDateTime.Normalize(regAt)
+            : request.Status == CommunityRegistrationStatus.Registered ? _state.State.Registration?.RegisteredAtUtc ?? now : null;
+
+        var state = new CommunityRegistrationState
+        {
+            Status = request.Status,
+            LegalName = string.IsNullOrWhiteSpace(request.LegalName) ? DefaultCommunityName() : request.LegalName.Trim(),
+            ManagerName = string.IsNullOrWhiteSpace(request.ManagerName) ? null : request.ManagerName.Trim(),
+            ManagerIdNumber = string.IsNullOrWhiteSpace(request.ManagerIdNumber) ? null : request.ManagerIdNumber.Trim(),
+            FirstAssemblyDateUtc = assemblyDate,
+            AssemblyDecisionNumber = string.IsNullOrWhiteSpace(request.AssemblyDecisionNumber) ? null : request.AssemblyDecisionNumber.Trim(),
+            SubmittedAtUtc = submittedAt,
+            RegisteredAtUtc = registeredAt,
+            RegistrationNumber = string.IsNullOrWhiteSpace(request.RegistrationNumber) ? null : request.RegistrationNumber.Trim(),
+            TaxId = string.IsNullOrWhiteSpace(request.TaxId) ? null : request.TaxId.Trim(),
+            BankAccount = string.IsNullOrWhiteSpace(request.BankAccount) ? null : request.BankAccount.Trim(),
+            RejectionReason = request.Status == CommunityRegistrationStatus.Rejected
+                ? request.RejectionReason?.Trim()
+                : null,
+            Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(),
+            UpdatedAtUtc = now
+        };
+
+        _state.State.Registration = state;
+        _state.State.UpdatedAt = now;
+        await _state.WriteStateAsync();
+
+        return MapRegistrationToInfo(state);
+    }
+
+    private string DefaultCommunityName() =>
+        $"SZ {_state.State.Street} {_state.State.StreetNumber}".Trim();
+
+    private CommunityRegistrationInfo MapRegistrationToInfo(CommunityRegistrationState reg) => new()
+    {
+        Status = reg.Status,
+        LegalName = string.IsNullOrWhiteSpace(reg.LegalName) ? DefaultCommunityName() : reg.LegalName,
+        ManagerName = reg.ManagerName,
+        ManagerIdNumber = reg.ManagerIdNumber,
+        FirstAssemblyDateUtc = reg.FirstAssemblyDateUtc,
+        DeadlineAtUtc = reg.FirstAssemblyDateUtc?.AddDays(15),
+        AssemblyDecisionNumber = reg.AssemblyDecisionNumber,
+        SubmittedAtUtc = reg.SubmittedAtUtc,
+        RegisteredAtUtc = reg.RegisteredAtUtc,
+        RegistrationNumber = reg.RegistrationNumber,
+        TaxId = reg.TaxId,
+        BankAccount = reg.BankAccount,
+        RejectionReason = reg.RejectionReason,
+        Notes = reg.Notes,
+        UpdatedAtUtc = reg.UpdatedAtUtc
+    };
+
     private static KeyInfo MapKeyToInfo(KeyState k) => new()
     {
         Id = k.Id,
@@ -1362,6 +1446,7 @@ public class BuildingAggregateState
 
     [Id(21)] public Dictionary<Guid, DocumentState> Documents { get; set; } = new();
     [Id(22)] public Dictionary<Guid, DeadlineState> Deadlines { get; set; } = new();
+    [Id(23)] public CommunityRegistrationState? Registration { get; set; }
 
     [Id(30)] public int WorkOrderYear { get; set; }
     [Id(31)] public int WorkOrderSequence { get; set; }
