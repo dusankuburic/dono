@@ -172,3 +172,14 @@ public record EligibleUnit
     [Id(0)] public string UnitNumber { get; init; } = string.Empty;
     [Id(1)] public decimal VotingShare { get; init; }
 }
+
+[GenerateSerializer]
+public record UnavailableOwnerInfo
+{
+    [Id(0)] public string UnitNumber { get; init; } = string.Empty;
+    [Id(1)] public string? OwnerNames { get; init; }
+    [Id(2)] public decimal OwnershipShare { get; init; }
+    [Id(3)] public int ConsecutiveAbsences { get; init; }
+    [Id(4)] public bool IsUnavailable { get; init; }
+    [Id(5)] public DateTime? LastAttendedAt { get; init; }
+}

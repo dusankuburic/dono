@@ -9,6 +9,7 @@ namespace BuildingManager.Blazor.Services;
 public interface IAssemblyService
 {
     Task<List<AssemblySummary>> GetAssembliesAsync(string buildingId);
+    Task<List<UnavailableOwnerInfo>> GetUnavailableOwnersAsync(string buildingId);
     Task<AssemblyDetails> GetAssemblyAsync(string buildingId, Guid assemblyId);
     Task<AssemblyDetails> ScheduleAsync(string buildingId, ScheduleAssemblyRequest request);
     Task<AssemblyDetails> ScheduleRepeatAsync(string buildingId, Guid firstSessionId, DateTime dateUtc, string? location, bool allowShortNotice);
@@ -42,6 +43,13 @@ public class AssemblyService : IAssemblyService
         var response = await _httpClient.GetAsync(Base(buildingId));
         await ApiErrors.EnsureSuccessAsync(response, "Could not load the assemblies.");
         return await response.Content.ReadFromJsonAsync<List<AssemblySummary>>() ?? new();
+    }
+
+    public async Task<List<UnavailableOwnerInfo>> GetUnavailableOwnersAsync(string buildingId)
+    {
+        var response = await _httpClient.GetAsync($"{Base(buildingId)}/unavailable-owners");
+        await ApiErrors.EnsureSuccessAsync(response, "Could not load unavailable owners.");
+        return await response.Content.ReadFromJsonAsync<List<UnavailableOwnerInfo>>() ?? new();
     }
 
     public async Task<AssemblyDetails> GetAssemblyAsync(string buildingId, Guid assemblyId) =>

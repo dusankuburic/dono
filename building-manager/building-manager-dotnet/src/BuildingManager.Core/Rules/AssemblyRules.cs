@@ -6,6 +6,8 @@ public static class AssemblyRules
 {
     public const decimal SharePrecision = 0.0001m;
 
+    public const int UnavailableAfterConsecutiveAbsences = 3;
+
     public static readonly TimeSpan MinimumNotice = TimeSpan.FromDays(3);
 
     public static readonly TimeSpan EarliestStartBeforeAnnounced = TimeSpan.FromHours(1);
@@ -50,5 +52,34 @@ public static class AssemblyRules
             VotingType.Simple => Math.Floor(presentVotes / 2 / SharePrecision) * SharePrecision + SharePrecision,
             _ => 0
         };
+    }
+
+    public static (int ConsecutiveAbsences, DateTime? LastAttendedAt) ConsecutiveAbsences(
+        string unitNumber,
+        IEnumerable<(DateTime Date, IReadOnlyCollection<string> EligibleUnits, IReadOnlyCollection<string> AttendedUnits)> completedAssemblies)
+    {
+        var missed = 0;
+        var counting = true;
+        DateTime? lastAttended = null;
+
+        foreach (var assembly in completedAssemblies.OrderByDescending(a => a.Date))
+        {
+            var eligible = assembly.EligibleUnits.Any(u => string.Equals(u, unitNumber, StringComparison.OrdinalIgnoreCase));
+            if (!eligible)
+                continue;
+
+            var attended = assembly.AttendedUnits.Any(u => string.Equals(u, unitNumber, StringComparison.OrdinalIgnoreCase));
+            if (attended)
+            {
+                lastAttended ??= assembly.Date;
+                counting = false;
+                break;
+            }
+
+            if (counting)
+                missed++;
+        }
+
+        return (missed, lastAttended);
     }
 }

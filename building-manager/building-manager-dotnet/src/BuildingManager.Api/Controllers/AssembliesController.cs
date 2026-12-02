@@ -4,6 +4,7 @@ using BuildingManager.Api.Authorization;
 using BuildingManager.Api.Reports;
 using BuildingManager.Api.Services;
 using BuildingManager.Core.Enums;
+using BuildingManager.Core.Rules;
 using BuildingManager.Orleans.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -50,6 +51,65 @@ public class AssembliesController : ControllerBase
         }
 
         return Ok(summaries.OrderByDescending(s => s.Date));
+    }
+
+    [HttpGet("unavailable-owners")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    public async Task<ActionResult<List<UnavailableOwnerInfo>>> GetUnavailableOwners(string buildingId)
+    {
+        var building = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
+        var units = (await building.GetAllUnitsAsync()).ToList();
+        var residents = (await building.GetResidentsAsync()).ToList();
+        var ownerByUnit = residents
+            .Where(r => r.UnitNumber is not null && r.Role is ResidentRole.Owner or ResidentRole.CoOwner)
+            .GroupBy(r => r.UnitNumber!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => string.Join(", ", g.Select(r => $"{r.FirstName} {r.LastName}")), StringComparer.OrdinalIgnoreCase);
+
+        var ids = await _grainFactory.GetGrain<IAssemblyRegistryGrain>(buildingId).GetAssemblyIdsAsync();
+        var completed = new List<(DateTime Date, IReadOnlyCollection<string> EligibleUnits, IReadOnlyCollection<string> AttendedUnits)>();
+        foreach (var id in ids)
+        {
+            try
+            {
+                var details = await Grain(buildingId, id).GetAsync();
+                if (details.Status == AssemblyStatus.Completed)
+                {
+                    completed.Add((
+                        details.Date,
+                        details.EligibleUnits.Select(u => u.UnitNumber).ToArray(),
+                        details.Attendance.Select(a => a.UnitNumber).ToArray()));
+                }
+            }
+            catch (KeyNotFoundException)
+            {
+
+            }
+        }
+
+        var result = new List<UnavailableOwnerInfo>();
+        foreach (var unit in units)
+        {
+            var (missed, lastAttended) = AssemblyRules.ConsecutiveAbsences(unit.Number, completed);
+            if (missed == 0)
+                continue;
+
+            ownerByUnit.TryGetValue(unit.Number, out var ownerNames);
+            result.Add(new UnavailableOwnerInfo
+            {
+                UnitNumber = unit.Number,
+                OwnerNames = ownerNames,
+                OwnershipShare = unit.OwnershipShare,
+                ConsecutiveAbsences = missed,
+                IsUnavailable = missed >= AssemblyRules.UnavailableAfterConsecutiveAbsences,
+                LastAttendedAt = lastAttended
+            });
+        }
+
+        return Ok(result
+            .OrderByDescending(x => x.ConsecutiveAbsences)
+            .ThenBy(x => x.UnitNumber.Length)
+            .ThenBy(x => x.UnitNumber, StringComparer.OrdinalIgnoreCase)
+            .ToList());
     }
 
     [HttpGet("{assemblyId:guid}")]
