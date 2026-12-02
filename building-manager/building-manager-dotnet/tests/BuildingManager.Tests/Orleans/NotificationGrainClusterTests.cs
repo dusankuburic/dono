@@ -99,4 +99,30 @@ public class NotificationGrainClusterTests : IClassFixture<ClusterFixture>
         (await grain.GetUnreadCountAsync()).Should().Be(keep);
         recent[0].Title.Should().Be("newest");
     }
+
+    [Fact]
+    public async Task Muted_Categories_Drop_Regular_Notifications_But_Deliver_Emergencies()
+    {
+        var grain = Grain();
+
+        await grain.SetPreferencesAsync(new NotificationPreferences
+        {
+            Announcements = false,
+            WorkOrders = false,
+            QuietHoursEnabled = true,
+            QuietStartHour = 22,
+            QuietEndHour = 7
+        });
+
+        await grain.AddAsync(Note("Weekly cleaning schedule", NotificationType.Announcement));
+        await grain.AddAsync(Note("Emergency work order WO-2026-0001", NotificationType.WorkOrder));
+
+        var recent = await grain.GetRecentAsync();
+        recent.Should().ContainSingle();
+        recent[0].Title.Should().Contain("Emergency");
+
+        var saved = await grain.GetPreferencesAsync();
+        saved.Announcements.Should().BeFalse();
+        saved.QuietHoursEnabled.Should().BeTrue();
+    }
 }

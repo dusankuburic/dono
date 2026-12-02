@@ -1,4 +1,5 @@
 using BuildingManager.Core.Enums;
+using BuildingManager.Core.Rules;
 using BuildingManager.Orleans.Interfaces;
 using Orleans;
 using Orleans.Runtime;
@@ -23,6 +24,11 @@ public class NotificationGrain : Grain, INotificationGrain
             throw new ArgumentException("A notification needs a title.", nameof(notification));
         if (!Enum.IsDefined(notification.Type))
             throw new ArgumentException("Unknown notification type.", nameof(notification));
+
+        var prefs = _state.State.Preferences ?? new NotificationPreferences();
+        var isEmergency = NotificationPreferenceRules.IsEmergency(notification.Title, notification.Type);
+        if (!isEmergency && !prefs.IsCategoryEnabled(notification.Type))
+            return;
 
         _state.State.Items.Add(new NotificationItemState
         {
@@ -72,6 +78,21 @@ public class NotificationGrain : Grain, INotificationGrain
         await _state.WriteStateAsync();
     }
 
+    public Task<NotificationPreferences> GetPreferencesAsync() =>
+        Task.FromResult(_state.State.Preferences ?? new NotificationPreferences());
+
+    public async Task<NotificationPreferences> SetPreferencesAsync(NotificationPreferences preferences)
+    {
+        if (preferences.QuietStartHour is < 0 or > 23 || preferences.QuietEndHour is < 0 or > 23)
+            throw new ArgumentException("Quiet hours must be between 0 and 23.", nameof(preferences));
+        if (preferences.UtcOffsetMinutes is < -720 or > 840)
+            throw new ArgumentException("UTC offset is out of range.", nameof(preferences));
+
+        _state.State.Preferences = preferences;
+        await _state.WriteStateAsync();
+        return preferences;
+    }
+
         private void Prune()
     {
         while (_state.State.Items.Count > KeepLimit)
@@ -101,6 +122,7 @@ public class NotificationGrain : Grain, INotificationGrain
 public class NotificationState
 {
     [Id(0)] public List<NotificationItemState> Items { get; set; } = new();
+    [Id(1)] public NotificationPreferences? Preferences { get; set; }
 }
 
 [GenerateSerializer]

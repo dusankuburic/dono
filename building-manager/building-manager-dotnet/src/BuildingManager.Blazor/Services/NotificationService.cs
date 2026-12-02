@@ -11,6 +11,8 @@ public interface INotificationService
     Task<int> GetUnreadCountAsync();
     Task MarkReadAsync(Guid notificationId);
     Task MarkAllReadAsync();
+    Task<NotificationPreferences> GetPreferencesAsync();
+    Task<NotificationPreferences> SetPreferencesAsync(NotificationPreferences preferences);
 
     event Action? Changed;
 }
@@ -52,5 +54,19 @@ public class NotificationService : INotificationService
         var response = await _httpClient.PutAsJsonAsync("/api/notifications/read-all", new { });
         await ApiErrors.EnsureSuccessAsync(response, "Could not mark the notifications as read.");
         Changed?.Invoke();
+    }
+
+    public async Task<NotificationPreferences> GetPreferencesAsync()
+    {
+        var response = await _httpClient.GetAsync("/api/notifications/preferences");
+        await ApiErrors.EnsureSuccessAsync(response, "Could not load notification preferences.");
+        return await response.Content.ReadFromJsonAsync<NotificationPreferences>() ?? new NotificationPreferences();
+    }
+
+    public async Task<NotificationPreferences> SetPreferencesAsync(NotificationPreferences preferences)
+    {
+        var response = await _httpClient.PutAsJsonAsync("/api/notifications/preferences", preferences);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not save notification preferences.");
+        return await response.Content.ReadFromJsonAsync<NotificationPreferences>() ?? preferences;
     }
 }

@@ -49,6 +49,18 @@ public class NotificationsController : ControllerBase
         return Ok();
     }
 
+    [HttpGet("preferences")]
+    public async Task<ActionResult<NotificationPreferences>> GetPreferences() =>
+        Email() is { } email
+            ? Ok(await Grain(email).GetPreferencesAsync())
+            : Unauthorized();
+
+    [HttpPut("preferences")]
+    public async Task<ActionResult<NotificationPreferences>> SetPreferences([FromBody] NotificationPreferences preferences) =>
+        Email() is { } email
+            ? Ok(await Grain(email).SetPreferencesAsync(preferences))
+            : Unauthorized();
+
     private string? Email() => User.FindFirst("email")?.Value?.Trim().ToLowerInvariant();
 
     private INotificationGrain Grain(string email) => _grainFactory.GetGrain<INotificationGrain>(email);

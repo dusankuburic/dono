@@ -3,16 +3,70 @@
 @inject INotificationService NotificationService
 @inject NavigationManager Navigation
 @inject IBuildingSelectionService BuildingSelection
+@inject ISnackbar Snackbar
 
 <PageTitle>Notifications</PageTitle>
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4">
+<MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4" Style="flex-wrap: wrap;">
     <MudText Typo="Typo.h3">Notifications</MudText>
-    @if (_notifications?.Any(n => !n.IsRead) == true)
-    {
-        <MudButton Variant="Variant.Outlined" Disabled="@_busy" OnClick="MarkAllRead">Mark all read</MudButton>
-    }
+    <MudStack Row="true" Spacing="2">
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Tune" Disabled="@_busy" OnClick="TogglePreferences">
+            @(_showPrefs ? "Hide preferences" : "Preferences")
+        </MudButton>
+        @if (_notifications?.Any(n => !n.IsRead) == true)
+        {
+            <MudButton Variant="Variant.Outlined" Disabled="@_busy" OnClick="MarkAllRead">Mark all read</MudButton>
+        }
+    </MudStack>
 </MudStack>
+
+@if (_showPrefs)
+{
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <MudText Typo="Typo.h6" Class="mb-2">Notification preferences</MudText>
+        <MudGrid>
+            <MudItem xs="6" sm="4" md="2"><MudSwitch T="bool" @bind-Checked="_prefWorkOrders" Label="Work orders" Color="Color.Primary" /></MudItem>
+            <MudItem xs="6" sm="4" md="2"><MudSwitch T="bool" @bind-Checked="_prefAnnouncements" Label="Announcements" Color="Color.Primary" /></MudItem>
+            <MudItem xs="6" sm="4" md="2"><MudSwitch T="bool" @bind-Checked="_prefAssemblies" Label="Assemblies" Color="Color.Primary" /></MudItem>
+            <MudItem xs="6" sm="4" md="2"><MudSwitch T="bool" @bind-Checked="_prefPayments" Label="Payments" Color="Color.Primary" /></MudItem>
+            <MudItem xs="6" sm="4" md="2"><MudSwitch T="bool" @bind-Checked="_prefSystem" Label="System / deadlines" Color="Color.Primary" /></MudItem>
+            <MudItem xs="6" sm="4" md="2"><MudSwitch T="bool" @bind-Checked="_prefEmail" Label="Email delivery" Color="Color.Success" /></MudItem>
+        </MudGrid>
+        <MudDivider Class="my-3" />
+        <MudGrid Class="align-center">
+            <MudItem xs="12" sm="4">
+                <MudSwitch T="bool" @bind-Checked="_prefQuietHours" Label="Quiet hours (pause non-emergency emails)" Color="Color.Primary" />
+            </MudItem>
+            @if (_prefQuietHours)
+            {
+                <MudItem xs="6" sm="3">
+                    <MudSelect T="int" @bind-Value="_prefQuietStart" Label="From (local hour)">
+                        @for (var h = 0; h < 24; h++)
+                        {
+                            var hour = h;
+                            <MudSelectItem Value="@hour">@($"{hour:D2}:00")</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudSelect T="int" @bind-Value="_prefQuietEnd" Label="Until (local hour)">
+                        @for (var h = 0; h < 24; h++)
+                        {
+                            var hour = h;
+                            <MudSelectItem Value="@hour">@($"{hour:D2}:00")</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+            }
+        </MudGrid>
+        <MudText Typo="Typo.caption" Class="d-block mt-2" Color="Color.Secondary">
+            Emergency work orders and overdue alerts always override quiet hours and category mutes.
+        </MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="@_busy" OnClick="SavePreferences">
+            Save preferences
+        </MudButton>
+    </MudPaper>
+}
 
 @if (_error is not null && _notifications is null)
 {
@@ -66,7 +120,82 @@ else
     private string? _error;
     private bool _busy;
 
+    private bool _showPrefs;
+    private bool _prefsLoaded;
+    private bool _prefEmail = true;
+    private bool _prefWorkOrders = true;
+    private bool _prefAnnouncements = true;
+    private bool _prefAssemblies = true;
+    private bool _prefPayments = true;
+    private bool _prefSystem = true;
+    private bool _prefQuietHours;
+    private int _prefQuietStart = 22;
+    private int _prefQuietEnd = 7;
+
     protected override async Task OnInitializedAsync() => await Reload();
+
+    private async Task TogglePreferences()
+    {
+        _showPrefs = !_showPrefs;
+        if (_showPrefs && !_prefsLoaded)
+        {
+            _busy = true;
+            try
+            {
+                var p = await NotificationService.GetPreferencesAsync();
+                _prefEmail = p.EmailEnabled;
+                _prefWorkOrders = p.WorkOrders;
+                _prefAnnouncements = p.Announcements;
+                _prefAssemblies = p.Assemblies;
+                _prefPayments = p.Payments;
+                _prefSystem = p.System;
+                _prefQuietHours = p.QuietHoursEnabled;
+                _prefQuietStart = p.QuietStartHour;
+                _prefQuietEnd = p.QuietEndHour;
+                _prefsLoaded = true;
+            }
+            catch (Exception ex)
+            {
+                _error = ex.Message;
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+    }
+
+    private async Task SavePreferences()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var offset = (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalMinutes;
+            await NotificationService.SetPreferencesAsync(new NotificationPreferences
+            {
+                EmailEnabled = _prefEmail,
+                WorkOrders = _prefWorkOrders,
+                Announcements = _prefAnnouncements,
+                Assemblies = _prefAssemblies,
+                Payments = _prefPayments,
+                System = _prefSystem,
+                QuietHoursEnabled = _prefQuietHours,
+                QuietStartHour = _prefQuietStart,
+                QuietEndHour = _prefQuietEnd,
+                UtcOffsetMinutes = Math.Clamp(offset, -720, 840)
+            });
+            Snackbar.Add("Notification preferences saved", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private async Task Reload()
     {
