@@ -518,8 +518,8 @@ public class AssemblyState
     [Id(12)] public DateTime? CancelledAt { get; set; }
     [Id(13)] public string? Notes { get; set; }
     [Id(14)] public List<AgendaItemState> Agenda { get; set; } = new();
-        [Id(15)] public Dictionary<string, AttendanceState> Attendance { get; set; } = new();
-        [Id(16)] public Dictionary<string, decimal> EligibleUnitShares { get; set; } = new();
+    [Id(15)] public Dictionary<string, AttendanceState> Attendance { get; set; } = new();
+    [Id(16)] public Dictionary<string, decimal> EligibleUnitShares { get; set; } = new();
     [Id(17)] public bool? FinalQuorumAchieved { get; set; }
     [Id(18)] public decimal? FinalQuorumPercentage { get; set; }
 }
@@ -538,7 +538,7 @@ public class AgendaItemState
     [Id(8)] public decimal VotesFor { get; set; }
     [Id(9)] public decimal VotesAgainst { get; set; }
     [Id(10)] public decimal VotesAbstain { get; set; }
-        [Id(11)] public Dictionary<string, VoteState> Votes { get; set; } = new();
+    [Id(11)] public Dictionary<string, VoteState> Votes { get; set; } = new();
 }
 
 [GenerateSerializer]

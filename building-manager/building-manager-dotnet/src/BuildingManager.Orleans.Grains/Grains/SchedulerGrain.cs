@@ -111,7 +111,7 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
         await SendManagerDigestAsync(buildingId, now);
     }
 
-        private async Task SendAssemblyRemindersAsync(string buildingId, DateTime now)
+    private async Task SendAssemblyRemindersAsync(string buildingId, DateTime now)
     {
         var assemblyIds = await GrainFactory.GetGrain<IAssemblyRegistryGrain>(buildingId).GetAssemblyIdsAsync();
         foreach (var assemblyId in assemblyIds)
@@ -140,7 +140,7 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
         }
     }
 
-        private async Task SendManagerDigestAsync(string buildingId, DateTime now)
+    private async Task SendManagerDigestAsync(string buildingId, DateTime now)
     {
         var building = GrainFactory.GetGrain<IBuildingGrain>(buildingId);
 
@@ -238,7 +238,7 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
     private async Task<List<string>> MembersAsync(string buildingId) =>
         await GrainFactory.GetGrain<IBuildingAccessGrain>(buildingId).GetMemberEmailsAsync();
 
-        private async Task<List<string>> ManagerMembersAsync(string buildingId)
+    private async Task<List<string>> ManagerMembersAsync(string buildingId)
     {
         var managers = new List<string>();
         foreach (var email in await MembersAsync(buildingId))
@@ -276,7 +276,7 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
         });
     }
 
-        private static string? Preview(string content)
+    private static string? Preview(string content)
     {
         var trimmed = content.Trim();
         return trimmed.Length <= 150 ? trimmed : trimmed[..147] + "…";
@@ -286,10 +286,10 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
 [GenerateSerializer]
 public class SchedulerState
 {
-        [Id(0)] public DateTime? LastDailyPassUtc { get; set; }
+    [Id(0)] public DateTime? LastDailyPassUtc { get; set; }
 
-        [Id(1)] public Dictionary<string, int> AssemblyReminderStage { get; set; } = new();
+    [Id(1)] public Dictionary<string, int> AssemblyReminderStage { get; set; } = new();
 
-        /// <summary>Highest reminder stage sent per deadline, keyed "{buildingId}|{deadlineId}".</summary>
-        [Id(2)] public Dictionary<string, int> DeadlineReminderStage { get; set; } = new();
+    /// <summary>Highest reminder stage sent per deadline, keyed "{buildingId}|{deadlineId}".</summary>
+    [Id(2)] public Dictionary<string, int> DeadlineReminderStage { get; set; } = new();
 }

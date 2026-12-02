@@ -27,7 +27,7 @@ public class BuildingGrain : Grain, IBuildingGrain
         await base.OnActivateAsync(cancellationToken);
     }
 
-        private async Task MigrateLegacyFinanceAsync()
+    private async Task MigrateLegacyFinanceAsync()
     {
         if (_state.State.Payments.Count == 0 && _state.State.Expenses.Count == 0)
         {
@@ -927,7 +927,7 @@ public class BuildingGrain : Grain, IBuildingGrain
         };
     }
 
-        private decimal CalculateOutstandingReceivables(MonthlyTotals currentMonth)
+    private decimal CalculateOutstandingReceivables(MonthlyTotals currentMonth)
     {
         var now = DateTime.UtcNow;
         var fee = FeeInForce(new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -942,7 +942,7 @@ public class BuildingGrain : Grain, IBuildingGrain
         return outstanding;
     }
 
-        private FeeStructureState? FeeInForce(DateTime monthStart)
+    private FeeStructureState? FeeInForce(DateTime monthStart)
     {
         var monthEnd = monthStart.AddMonths(1);
         return _state.State.FeeStructures
@@ -1036,7 +1036,7 @@ public class BuildingGrain : Grain, IBuildingGrain
     private IFinanceGrain GetFinanceGrain(DateTime date) =>
         GrainFactory.GetGrain<IFinanceGrain>($"{this.GetPrimaryKeyString()}|{date:yyyy-MM}");
 
-        private static IEnumerable<DateTime> EnumerateMonths(DateTime start, DateTime end)
+    private static IEnumerable<DateTime> EnumerateMonths(DateTime start, DateTime end)
     {
         var current = new DateTime(start.Year, start.Month, 1);
         var last = new DateTime(end.Year, end.Month, 1);

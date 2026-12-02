@@ -27,7 +27,7 @@ public class BuildingsController : ControllerBase
         _financeReports = financeReports;
     }
 
-        [HttpGet]
+    [HttpGet]
     public async Task<ActionResult<IEnumerable<BuildingSummary>>> GetAllBuildings()
     {
         var registry = _grainFactory.GetGrain<IBuildingRegistryGrain>("global");
@@ -400,17 +400,17 @@ public class BuildingsController : ControllerBase
         return StatusCode(StatusCodes.Status201Created, announcement);
     }
 
-        private static string? Preview(string content)
+    private static string? Preview(string content)
     {
         var trimmed = content.Trim();
         return trimmed.Length <= 150 ? trimmed : trimmed[..147] + "…";
     }
 
-        [HttpGet("{buildingId}/announcements/history")]
+    [HttpGet("{buildingId}/announcements/history")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<ActionResult<IEnumerable<AnnouncementInfo>>> GetAnnouncementHistory(string buildingId) =>
-        Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetAnnouncementHistoryAsync());
+    Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetAnnouncementHistoryAsync());
 
     [HttpPut("{buildingId}/announcements/{announcementId:guid}/pin")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
@@ -421,7 +421,7 @@ public class BuildingsController : ControllerBase
         return Ok();
     }
 
-        [HttpPost("{buildingId}/announcements/{announcementId:guid}/archive")]
+    [HttpPost("{buildingId}/announcements/{announcementId:guid}/archive")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<IActionResult> ArchiveAnnouncement(string buildingId, Guid announcementId)
@@ -464,12 +464,12 @@ public class BuildingsController : ControllerBase
         return StatusCode(StatusCodes.Status201Created);
     }
 
-        [HttpGet("{buildingId}/finance/status")]
+    [HttpGet("{buildingId}/finance/status")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<ActionResult<MonthPaymentStatus>> GetPaymentStatus(string buildingId, [FromQuery] int? year, [FromQuery] int? month) =>
-        Ok(await PaymentStatusForCallerAsync(buildingId, year, month));
+    Ok(await PaymentStatusForCallerAsync(buildingId, year, month));
 
-        [HttpGet("{buildingId}/finance/status/pdf")]
+    [HttpGet("{buildingId}/finance/status/pdf")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<IActionResult> GetPaymentStatusPdf(string buildingId, [FromQuery] int? year, [FromQuery] int? month)
     {
@@ -478,7 +478,7 @@ public class BuildingsController : ControllerBase
             $"fee-status-{status.Year}-{status.Month:D2}.pdf");
     }
 
-        [HttpGet("{buildingId}/finance/status/xlsx")]
+    [HttpGet("{buildingId}/finance/status/xlsx")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<IActionResult> GetPaymentStatusExcel(string buildingId, [FromQuery] int? year, [FromQuery] int? month)
     {
@@ -508,7 +508,7 @@ public class BuildingsController : ControllerBase
         return (await PaymentStatusForCallerAsync(buildingId, year, month), await grain.GetSummaryAsync());
     }
 
-        [HttpGet("{buildingId}/finance/ledger")]
+    [HttpGet("{buildingId}/finance/ledger")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<ActionResult<MonthLedger>> GetLedger(string buildingId, [FromQuery] int? year, [FromQuery] int? month)
@@ -518,7 +518,7 @@ public class BuildingsController : ControllerBase
             .GetFinanceLedgerAsync(year ?? now.Year, month ?? now.Month));
     }
 
-        [HttpGet("{buildingId}/finance/payments")]
+    [HttpGet("{buildingId}/finance/payments")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<ActionResult<IEnumerable<PaymentInfo>>> GetUnitPayments(string buildingId, [FromQuery, Required] string unit)
     {
@@ -610,7 +610,7 @@ public class BuildingsController : ControllerBase
         return Ok(members);
     }
 
-        [HttpPut("{buildingId}/access/{email}")]
+    [HttpPut("{buildingId}/access/{email}")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<IActionResult> GrantAccess(string buildingId, string email)
@@ -622,10 +622,10 @@ public class BuildingsController : ControllerBase
         return Ok();
     }
 
-        private static Guid IdOrNew(Guid? clientId) =>
-        clientId is { } id && id != Guid.Empty ? id : Guid.NewGuid();
+    private static Guid IdOrNew(Guid? clientId) =>
+    clientId is { } id && id != Guid.Empty ? id : Guid.NewGuid();
 
-        private static DateTime EntryDate(DateTime? requested, string what)
+    private static DateTime EntryDate(DateTime? requested, string what)
     {
         var now = DateTime.UtcNow;
         if (requested is not { } date)
@@ -641,7 +641,7 @@ public class BuildingsController : ControllerBase
 
     private bool IsManager() => AuthPolicies.ManageRoles.Any(User.IsInRole);
 
-        private async Task<HashSet<string>> OwnUnitsAsync(string buildingId)
+    private async Task<HashSet<string>> OwnUnitsAsync(string buildingId)
     {
         var email = User.FindFirst("email")?.Value;
         if (string.IsNullOrEmpty(email))
@@ -654,7 +654,7 @@ public class BuildingsController : ControllerBase
             .ToHashSet();
     }
 
-        [HttpDelete("{buildingId}/access/{email}")]
+    [HttpDelete("{buildingId}/access/{email}")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<IActionResult> RevokeAccess(string buildingId, string email)
@@ -788,9 +788,9 @@ public record CreateAnnouncementRequest
 
     public AnnouncementType Type { get; init; } = AnnouncementType.General;
 
-        public DateTime? ScheduledFor { get; init; }
+    public DateTime? ScheduledFor { get; init; }
 
-        public DateTime? ExpiresAt { get; init; }
+    public DateTime? ExpiresAt { get; init; }
 
     public bool IsPinned { get; init; }
 }
@@ -802,7 +802,7 @@ public record PinRequest
 
 public record PaymentInfoRequest
 {
-        public Guid? Id { get; init; }
+    public Guid? Id { get; init; }
 
     [Required, MaxLength(20)]
     public string UnitNumber { get; init; } = "";
@@ -819,7 +819,7 @@ public record PaymentInfoRequest
     [MaxLength(100)]
     public string? Reference { get; init; }
 
-        public DateTime? PaymentDate { get; init; }
+    public DateTime? PaymentDate { get; init; }
 
     public PaymentMethod? Method { get; init; }
 
@@ -829,7 +829,7 @@ public record PaymentInfoRequest
 
 public record ExpenseInfoRequest
 {
-        public Guid? Id { get; init; }
+    public Guid? Id { get; init; }
 
     public ExpenseCategory Category { get; init; }
 
@@ -842,7 +842,7 @@ public record ExpenseInfoRequest
     [MaxLength(200)]
     public string? Vendor { get; init; }
 
-        public DateTime? ExpenseDate { get; init; }
+    public DateTime? ExpenseDate { get; init; }
 }
 
 public record FeeStructureRequest

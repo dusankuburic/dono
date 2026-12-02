@@ -37,7 +37,7 @@ public class AuthController : ControllerBase
         _logger = logger;
     }
 
-        private static readonly HashSet<UserRole> SelfRegistrationRoles = new()
+    private static readonly HashSet<UserRole> SelfRegistrationRoles = new()
     {
         UserRole.Owner,
         UserRole.Tenant,
@@ -91,7 +91,7 @@ public class AuthController : ControllerBase
         return Ok(await StartNewSessionAsync(profile));
     }
 
-        [HttpPost("refresh")]
+    [HttpPost("refresh")]
     [EnableRateLimiting("auth")]
     public async Task<ActionResult<AuthResponse>> Refresh([FromBody] RefreshRequest request)
     {
@@ -140,7 +140,7 @@ public class AuthController : ControllerBase
         });
     }
 
-        [HttpPost("forgot-password")]
+    [HttpPost("forgot-password")]
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
     {
@@ -181,7 +181,7 @@ public class AuthController : ControllerBase
         return Ok();
     }
 
-        [Authorize]
+    [Authorize]
     [HttpPost("change-password")]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
     {
@@ -221,7 +221,7 @@ public class AuthController : ControllerBase
         });
     }
 
-        [Authorize]
+    [Authorize]
     [HttpPost("logout")]
     public async Task<IActionResult> Logout()
     {

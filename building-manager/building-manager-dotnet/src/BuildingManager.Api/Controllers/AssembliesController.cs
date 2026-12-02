@@ -68,7 +68,7 @@ public class AssembliesController : ControllerBase
         return CreatedAtAction(nameof(Get), new { buildingId, assemblyId = details.Id }, details);
     }
 
-        [HttpPost("{assemblyId:guid}/repeat")]
+    [HttpPost("{assemblyId:guid}/repeat")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     public async Task<ActionResult<AssemblyDetails>> Repeat(string buildingId, Guid assemblyId, [FromBody] RepeatAssemblyRequest request)
     {
@@ -116,10 +116,10 @@ public class AssembliesController : ControllerBase
     public Task<AssemblyDetails> RecordAttendance(string buildingId, Guid assemblyId, [FromBody] AttendanceDraft attendance) =>
         Mutate(buildingId, assemblyId, g => g.RecordAttendanceAsync(attendance));
 
-        [HttpDelete("{assemblyId:guid}/attendance")]
+    [HttpDelete("{assemblyId:guid}/attendance")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     public Task<AssemblyDetails> RemoveAttendance(string buildingId, Guid assemblyId, [FromQuery, Required] string unit) =>
-        Mutate(buildingId, assemblyId, g => g.RemoveAttendanceAsync(unit));
+    Mutate(buildingId, assemblyId, g => g.RemoveAttendanceAsync(unit));
 
     [HttpPut("{assemblyId:guid}/agenda/{itemId:guid}/vote")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
@@ -146,7 +146,7 @@ public class AssembliesController : ControllerBase
     public Task<AssemblyDetails> Cancel(string buildingId, Guid assemblyId) =>
         Mutate(buildingId, assemblyId, g => g.CancelAsync());
 
-        [HttpGet("{assemblyId:guid}/notice/pdf")]
+    [HttpGet("{assemblyId:guid}/notice/pdf")]
     public async Task<IActionResult> NoticePdf(string buildingId, Guid assemblyId)
     {
         var (building, assembly) = await AssemblyWithBuildingAsync(buildingId, assemblyId);
@@ -154,7 +154,7 @@ public class AssembliesController : ControllerBase
             $"assembly-notice-{assembly.Date:yyyy-MM-dd}.pdf");
     }
 
-        [HttpGet("{assemblyId:guid}/minutes/pdf")]
+    [HttpGet("{assemblyId:guid}/minutes/pdf")]
     public async Task<IActionResult> MinutesPdf(string buildingId, Guid assemblyId)
     {
         var (building, assembly) = await AssemblyWithBuildingAsync(buildingId, assemblyId);
@@ -197,9 +197,9 @@ public class AssembliesController : ControllerBase
 
 public record RepeatAssemblyRequest
 {
-        public DateTime Date { get; init; }
+    public DateTime Date { get; init; }
 
-        [MaxLength(200)]
+    [MaxLength(200)]
     public string? Location { get; init; }
 
     public bool AllowShortNotice { get; init; }
@@ -207,7 +207,7 @@ public record RepeatAssemblyRequest
 
 public record NoticeRequest
 {
-        public bool PhysicallyPosted { get; init; }
+    public bool PhysicallyPosted { get; init; }
 }
 
 public record VoteRequest
