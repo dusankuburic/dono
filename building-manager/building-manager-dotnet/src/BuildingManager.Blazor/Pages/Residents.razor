@@ -73,7 +73,10 @@ else
                 <MudItem xs="12" sm="6" md="3">
                     <MudTextField @bind-Value="_form.Phone" Label="Phone" MaxLength="30" InputType="InputType.Telephone" />
                 </MudItem>
-                <MudItem xs="12" sm="6" md="4">
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField @bind-Value="_form.SecondaryPhone" Label="Secondary phone" MaxLength="30" InputType="InputType.Telephone" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
                     <MudTextField @bind-Value="_form.Email" Label="Email" MaxLength="200" InputType="InputType.Email"
                                   HelperText="Owners who sign in with this email see their unit's fees" />
                 </MudItem>
@@ -84,6 +87,12 @@ else
                                          HelperText="Leave empty for a sole owner" />
                     </MudItem>
                 }
+                <MudItem xs="12" sm="6" md="4">
+                    <MudTextField @bind-Value="_form.EmergencyContactName" Label="Emergency contact name" MaxLength="150" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudTextField @bind-Value="_form.EmergencyContactPhone" Label="Emergency contact phone" MaxLength="30" InputType="InputType.Telephone" />
+                </MudItem>
             </MudGrid>
             @if (_formError is not null)
             {
@@ -98,13 +107,22 @@ else
 
     <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Center" Class="mb-2" Style="flex-wrap: wrap;">
         <MudTextField @bind-Value="_search" Placeholder="Search name, unit, phone or email" Adornment="Adornment.Start"
-                      AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true" Style="min-width: 280px;" />
-        <MudSelect T="ResidentRole?" @bind-Value="_roleFilter" Label="Role" Clearable="true" Style="max-width: 200px;">
+                      AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true" Style="min-width: 260px;" />
+        <MudSelect T="ResidentRole?" @bind-Value="_roleFilter" Label="Role" Clearable="true" Style="max-width: 180px;">
             @foreach (var role in Enum.GetValues<ResidentRole>())
             {
                 <MudSelectItem T="ResidentRole?" Value="@role">@BuildingLabels.ResidentRole(role)</MudSelectItem>
             }
         </MudSelect>
+        <MudSelect T="string" @bind-Value="_sort" Label="Sort" Style="max-width: 170px;">
+            <MudSelectItem Value="@("unit")">Unit</MudSelectItem>
+            <MudSelectItem Value="@("name")">Name (A–Z)</MudSelectItem>
+            <MudSelectItem Value="@("role")">Role</MudSelectItem>
+        </MudSelect>
+        @if (_canManage)
+        {
+            <MudSwitch T="bool" Checked="_includeInactive" CheckedChanged="ToggleInactive" Label="Show moved-out" Color="Color.Primary" />
+        }
         <MudText Typo="Typo.body2" Color="Color.Secondary">@Filtered.Count() of @_residents.Count</MudText>
     </MudStack>
 
@@ -121,7 +139,21 @@ else
             }
         </HeaderContent>
         <RowTemplate>
-            <MudTd DataLabel="Name">@context.FirstName @context.LastName</MudTd>
+            <MudTd DataLabel="Name">
+                @context.FirstName @context.LastName
+                @if (!context.IsActive)
+                {
+                    <MudChip Size="Size.Small" Color="Color.Default" Class="ml-1">
+                        Moved out@(context.MovedOutAt is { } moved ? $" {moved.ToLocalTime():yyyy-MM-dd}" : "")
+                    </MudChip>
+                }
+                @if (!string.IsNullOrWhiteSpace(context.EmergencyContactName) || !string.IsNullOrWhiteSpace(context.EmergencyContactPhone))
+                {
+                    <MudText Typo="Typo.caption" Class="d-block" Color="Color.Secondary">
+                        Emergency: @context.EmergencyContactName@(!string.IsNullOrWhiteSpace(context.EmergencyContactName) && !string.IsNullOrWhiteSpace(context.EmergencyContactPhone) ? " · " : "")@context.EmergencyContactPhone
+                    </MudText>
+                }
+            </MudTd>
             <MudTd DataLabel="Unit">@(context.UnitNumber ?? "-")</MudTd>
             <MudTd DataLabel="Role">
                 <MudChip Size="Size.Small">
@@ -137,6 +169,12 @@ else
                 {
                     <span>-</span>
                 }
+                @if (!string.IsNullOrWhiteSpace(context.SecondaryPhone))
+                {
+                    <MudText Typo="Typo.caption" Class="d-block">
+                        <MudLink Href="@TelLink(context.SecondaryPhone)">@context.SecondaryPhone</MudLink>
+                    </MudText>
+                }
             </MudTd>
             <MudTd DataLabel="Email">
                 @if (context.Email is not null)
@@ -151,16 +189,32 @@ else
             @if (_canManage)
             {
                 <MudTd Style="text-align: right; white-space: nowrap;">
-                    <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Title="Edit" Disabled="@_busy"
-                                   OnClick="@(() => StartForm(context))" />
-                    <MudIconButton Icon="@Icons.Material.Filled.Logout" Size="Size.Small" Color="Color.Error" Title="Move out" Disabled="@_busy"
-                                   OnClick="@(() => MoveOut(context))" />
+                    @if (context.IsActive)
+                    {
+                        <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Title="Edit" Disabled="@_busy"
+                                       OnClick="@(() => StartForm(context))" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Logout" Size="Size.Small" Color="Color.Error" Title="Move out" Disabled="@_busy"
+                                       OnClick="@(() => MoveOut(context))" />
+                    }
                 </MudTd>
             }
         </RowTemplate>
         <NoRecordsContent>
             <MudTd Colspan="@(_canManage ? 6 : 5)" Class="pa-4" Style="text-align: center;">
-                @(_residents.Count == 0 ? "No active residents." : "Nobody matches the search.")
+                @if (_residents.Count == 0)
+                {
+                    <span>No active residents.</span>
+                }
+                else
+                {
+                    <span>Nobody matches the search.</span>
+                }
+                @if (_canManage && _form is null)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Class="ml-2" OnClick="@(() => StartForm(null))">
+                        Add resident
+                    </MudButton>
+                }
             </MudTd>
         </NoRecordsContent>
     </MudTable>
@@ -179,6 +233,8 @@ else
 
     private string? _search;
     private ResidentRole? _roleFilter;
+    private string _sort = "unit";
+    private bool _includeInactive;
 
     private ResidentForm? _form;
     private string? _formError;
@@ -191,18 +247,40 @@ else
         public string? UnitNumber { get; set; }
         public ResidentRole Role { get; set; } = ResidentRole.Owner;
         public string? Phone { get; set; }
+        public string? SecondaryPhone { get; set; }
         public string? Email { get; set; }
+        public string? EmergencyContactName { get; set; }
+        public string? EmergencyContactPhone { get; set; }
         public decimal? OwnershipShare { get; set; }
     }
 
-    private IEnumerable<ResidentInfo> Filtered => _residents
-        .Where(r => _roleFilter is null || r.Role == _roleFilter)
-        .Where(r => string.IsNullOrWhiteSpace(_search) || Matches(r, _search.Trim()));
+    private IEnumerable<ResidentInfo> Filtered
+    {
+        get
+        {
+            var query = _residents
+                .Where(r => _roleFilter is null || r.Role == _roleFilter)
+                .Where(r => string.IsNullOrWhiteSpace(_search) || Matches(r, _search.Trim()));
+
+            return _sort switch
+            {
+                "name" => query.OrderBy(r => !r.IsActive).ThenBy(r => r.LastName).ThenBy(r => r.FirstName),
+                "role" => query.OrderBy(r => !r.IsActive).ThenBy(r => (int)r.Role).ThenBy(r => r.LastName),
+                _ => query.OrderBy(r => !r.IsActive)
+                    .ThenBy(r => r.UnitNumber is null)
+                    .ThenBy(r => r.UnitNumber?.Length).ThenBy(r => r.UnitNumber)
+                    .ThenBy(r => r.LastName)
+            };
+        }
+    }
 
     private static bool Matches(ResidentInfo r, string term) =>
         $"{r.FirstName} {r.LastName}".Contains(term, StringComparison.OrdinalIgnoreCase) ||
         (r.UnitNumber?.Equals(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
         PhoneMatches(r.Phone, term) ||
+        PhoneMatches(r.SecondaryPhone, term) ||
+        PhoneMatches(r.EmergencyContactPhone, term) ||
+        (r.EmergencyContactName?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
         (r.Email?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false);
 
     private static bool PhoneMatches(string? phone, string term)
@@ -241,12 +319,26 @@ else
 
     private async Task Load()
     {
-        _residents = (await BuildingService.GetResidentsAsync(_buildingId!))
-            .OrderBy(r => r.UnitNumber is null)
-            .ThenBy(r => r.UnitNumber?.Length).ThenBy(r => r.UnitNumber)
-            .ThenBy(r => r.LastName)
-            .ToList();
+        _residents = (await BuildingService.GetResidentsAsync(_buildingId!, _canManage && _includeInactive)).ToList();
         _units = (await BuildingService.GetUnitsAsync(_buildingId!)).ToList();
+    }
+
+    private async Task ToggleInactive(bool value)
+    {
+        _includeInactive = value;
+        _loading = true;
+        try
+        {
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
     }
 
     private void StartForm(ResidentInfo? resident)
@@ -262,7 +354,10 @@ else
                 UnitNumber = resident.UnitNumber,
                 Role = resident.Role,
                 Phone = resident.Phone,
+                SecondaryPhone = resident.SecondaryPhone,
                 Email = resident.Email,
+                EmergencyContactName = resident.EmergencyContactName,
+                EmergencyContactPhone = resident.EmergencyContactPhone,
                 OwnershipShare = resident.OwnershipShare
             };
     }
@@ -284,7 +379,10 @@ else
             UnitNumber = _form.UnitNumber,
             Role = _form.Role,
             Phone = string.IsNullOrWhiteSpace(_form.Phone) ? null : _form.Phone.Trim(),
+            SecondaryPhone = string.IsNullOrWhiteSpace(_form.SecondaryPhone) ? null : _form.SecondaryPhone.Trim(),
             Email = string.IsNullOrWhiteSpace(_form.Email) ? null : _form.Email.Trim(),
+            EmergencyContactName = string.IsNullOrWhiteSpace(_form.EmergencyContactName) ? null : _form.EmergencyContactName.Trim(),
+            EmergencyContactPhone = string.IsNullOrWhiteSpace(_form.EmergencyContactPhone) ? null : _form.EmergencyContactPhone.Trim(),
             OwnershipShare = _form.Role is ResidentRole.Owner or ResidentRole.CoOwner ? _form.OwnershipShare : null
         };
 

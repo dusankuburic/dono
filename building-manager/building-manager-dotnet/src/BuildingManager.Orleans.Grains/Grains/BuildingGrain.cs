@@ -286,21 +286,26 @@ public class BuildingGrain : Grain, IBuildingGrain
         await _state.WriteStateAsync();
     }
 
-    public Task<IEnumerable<ResidentInfo>> GetResidentsAsync()
+    public Task<IEnumerable<ResidentInfo>> GetResidentsAsync(bool includeInactive = false)
     {
         EnsureInitialized();
         var residents = _state.State.Residents.Values
-            .Where(r => r.IsActive)
+            .Where(r => includeInactive || r.IsActive)
             .Select(r => new ResidentInfo
             {
                 Id = r.Id,
                 FirstName = r.FirstName,
                 LastName = r.LastName,
                 Phone = r.Phone,
+                SecondaryPhone = r.SecondaryPhone,
                 Email = r.Email,
                 Role = r.Role,
                 UnitNumber = r.UnitNumber,
-                OwnershipShare = r.OwnershipShare
+                OwnershipShare = r.OwnershipShare,
+                EmergencyContactName = r.EmergencyContactName,
+                EmergencyContactPhone = r.EmergencyContactPhone,
+                IsActive = r.IsActive,
+                MovedOutAt = r.MovedOutAt
             }).ToArray();
         return Task.FromResult<IEnumerable<ResidentInfo>>(residents);
     }
@@ -359,7 +364,10 @@ public class BuildingGrain : Grain, IBuildingGrain
         state.FirstName = resident.FirstName.Trim();
         state.LastName = resident.LastName.Trim();
         state.Phone = string.IsNullOrWhiteSpace(resident.Phone) ? null : resident.Phone.Trim();
+        state.SecondaryPhone = string.IsNullOrWhiteSpace(resident.SecondaryPhone) ? null : resident.SecondaryPhone.Trim();
         state.Email = string.IsNullOrWhiteSpace(resident.Email) ? null : resident.Email.Trim();
+        state.EmergencyContactName = string.IsNullOrWhiteSpace(resident.EmergencyContactName) ? null : resident.EmergencyContactName.Trim();
+        state.EmergencyContactPhone = string.IsNullOrWhiteSpace(resident.EmergencyContactPhone) ? null : resident.EmergencyContactPhone.Trim();
         state.Role = resident.Role;
         state.UnitNumber = unitNumber;
         state.OwnershipShare = share;
@@ -373,8 +381,10 @@ public class BuildingGrain : Grain, IBuildingGrain
 
         if (resident.IsActive)
         {
+            var now = DateTime.UtcNow;
             resident.IsActive = false;
-            _state.State.UpdatedAt = DateTime.UtcNow;
+            resident.MovedOutAt = now;
+            _state.State.UpdatedAt = now;
             await _state.WriteStateAsync();
         }
     }
@@ -412,6 +422,7 @@ public class BuildingGrain : Grain, IBuildingGrain
             TransactionId = Guid.NewGuid(),
             RecipientName = request.RecipientName.Trim(),
             RecipientPhone = string.IsNullOrWhiteSpace(request.RecipientPhone) ? null : request.RecipientPhone.Trim(),
+            RecipientIdNumber = string.IsNullOrWhiteSpace(request.RecipientIdNumber) ? null : request.RecipientIdNumber.Trim(),
             RecipientResidentId = request.RecipientResidentId,
             RecipientType = request.RecipientType,
             Purpose = request.Purpose?.Trim() ?? string.Empty,
@@ -494,6 +505,7 @@ public class BuildingGrain : Grain, IBuildingGrain
             {
                 RecipientName = c.RecipientName,
                 RecipientPhone = c.RecipientPhone,
+                RecipientIdNumber = c.RecipientIdNumber,
                 RecipientType = c.RecipientType,
                 Purpose = c.Purpose,
                 CheckedOutAt = c.CheckedOutAt,
@@ -1284,6 +1296,7 @@ public class BuildingGrain : Grain, IBuildingGrain
         {
             RecipientName = k.CurrentCheckout.RecipientName,
             RecipientPhone = k.CurrentCheckout.RecipientPhone,
+            RecipientIdNumber = k.CurrentCheckout.RecipientIdNumber,
             RecipientType = k.CurrentCheckout.RecipientType,
             Purpose = k.CurrentCheckout.Purpose,
             CheckedOutAt = k.CurrentCheckout.CheckedOutAt,

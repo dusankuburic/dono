@@ -15,7 +15,7 @@ public interface IBuildingGrain : IGrainWithStringKey
     Task AddOrUpdateUnitAsync(UnitInfo unit);
     Task RemoveUnitAsync(string number);
 
-    Task<IEnumerable<ResidentInfo>> GetResidentsAsync();
+    Task<IEnumerable<ResidentInfo>> GetResidentsAsync(bool includeInactive = false);
     Task AddResidentAsync(ResidentInfo resident);
     Task UpdateResidentAsync(ResidentInfo resident);
     Task RemoveResidentAsync(Guid residentId);
@@ -115,6 +115,11 @@ public record ResidentInfo
     [Id(5)] public ResidentRole Role { get; init; }
     [Id(6)] public string? UnitNumber { get; init; }
     [Id(7)] public decimal? OwnershipShare { get; init; }
+    [Id(8)] public string? SecondaryPhone { get; init; }
+    [Id(9)] public string? EmergencyContactName { get; init; }
+    [Id(10)] public string? EmergencyContactPhone { get; init; }
+    [Id(11)] public bool IsActive { get; init; } = true;
+    [Id(12)] public DateTime? MovedOutAt { get; init; }
 }
 
 [GenerateSerializer]
@@ -142,6 +147,7 @@ public record KeyCheckoutRecord
     [Id(6)] public DateTime? ReturnedAt { get; init; }
     [Id(7)] public string? ReturnCondition { get; init; }
     [Id(8)] public string? ReturnNotes { get; init; }
+    [Id(9)] public string? RecipientIdNumber { get; init; }
 }
 
 [GenerateSerializer]
@@ -153,6 +159,7 @@ public record KeyCheckoutInfo
     [Id(3)] public string Purpose { get; init; } = string.Empty;
     [Id(4)] public DateTime CheckedOutAt { get; init; }
     [Id(5)] public DateTime ExpectedReturn { get; init; }
+    [Id(6)] public string? RecipientIdNumber { get; init; }
 }
 
 [GenerateSerializer]
@@ -166,6 +173,8 @@ public record KeyCheckoutRequest
     [Id(4)][Required, MaxLength(500)]
     public string Purpose { get; init; } = string.Empty;
     [Id(5)] public DateTime ExpectedReturn { get; init; }
+    [Id(6)][MaxLength(50)]
+    public string? RecipientIdNumber { get; init; }
 }
 
 [GenerateSerializer]

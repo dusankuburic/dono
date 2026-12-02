@@ -27,6 +27,10 @@ public class ResidentState
     [Id(6)] public ResidentRole Role { get; set; } = ResidentRole.Owner;
     [Id(7)] public decimal? OwnershipShare { get; set; }
     [Id(8)] public bool IsActive { get; set; } = true;
+    [Id(9)] public string? SecondaryPhone { get; set; }
+    [Id(10)] public string? EmergencyContactName { get; set; }
+    [Id(11)] public string? EmergencyContactPhone { get; set; }
+    [Id(12)] public DateTime? MovedOutAt { get; set; }
 }
 
 [GenerateSerializer]
@@ -57,6 +61,7 @@ public class KeyCheckoutState
     [Id(8)] public DateTime? ReturnedAt { get; set; }
     [Id(9)] public string? ReturnCondition { get; set; }
     [Id(10)] public string? ReturnNotes { get; set; }
+    [Id(11)] public string? RecipientIdNumber { get; set; }
 }
 
 [GenerateSerializer]

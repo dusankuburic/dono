@@ -171,18 +171,31 @@ public class BuildingsController : ControllerBase
 
     [HttpGet("{buildingId}/residents")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
-    public async Task<ActionResult<IEnumerable<ResidentInfo>>> GetResidents(string buildingId)
+    public async Task<ActionResult<IEnumerable<ResidentInfo>>> GetResidents(string buildingId, [FromQuery] bool includeInactive = false)
     {
-        var residents = (await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetResidentsAsync()).ToList();
-        if (await _access.CanManageAsync(buildingId))
+        var canManage = await _access.CanManageAsync(buildingId);
+        var residents = (await _grainFactory.GetGrain<IBuildingGrain>(buildingId)
+            .GetResidentsAsync(canManage && includeInactive)).ToList();
+        if (canManage)
             return Ok(residents);
 
         var email = _access.Email;
         var seesOwners = await _access.IsOwnerAsync(buildingId);
         return Ok(residents.Select(resident =>
-            IsOwn(resident, email) || (seesOwners && resident.Role is ResidentRole.Owner or ResidentRole.CoOwner)
-                ? resident
-                : resident with { Phone = null, Email = null }));
+        {
+            if (IsOwn(resident, email))
+                return resident;
+            if (seesOwners && resident.Role is ResidentRole.Owner or ResidentRole.CoOwner)
+                return resident with { EmergencyContactName = null, EmergencyContactPhone = null };
+            return resident with
+            {
+                Phone = null,
+                SecondaryPhone = null,
+                Email = null,
+                EmergencyContactName = null,
+                EmergencyContactPhone = null
+            };
+        }));
     }
 
     private static bool IsOwn(ResidentInfo resident, string? email) =>
@@ -257,6 +270,9 @@ public class BuildingsController : ControllerBase
         LastName = request.LastName,
         Email = request.Email,
         Phone = request.Phone,
+        SecondaryPhone = request.SecondaryPhone,
+        EmergencyContactName = request.EmergencyContactName,
+        EmergencyContactPhone = request.EmergencyContactPhone,
         Role = request.Role,
         OwnershipShare = request.OwnershipShare
     };
@@ -927,6 +943,15 @@ public record ResidentInfoRequest
 
     [Phone, MaxLength(30)]
     public string? Phone { get; init; }
+
+    [Phone, MaxLength(30)]
+    public string? SecondaryPhone { get; init; }
+
+    [MaxLength(150)]
+    public string? EmergencyContactName { get; init; }
+
+    [Phone, MaxLength(30)]
+    public string? EmergencyContactPhone { get; init; }
 
     public ResidentRole Role { get; init; }
 

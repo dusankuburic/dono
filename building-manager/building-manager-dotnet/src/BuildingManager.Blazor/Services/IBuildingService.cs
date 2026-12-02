@@ -23,7 +23,7 @@ public interface IBuildingService
     Task AddUnitAsync(string buildingId, UnitInfoRequest unit);
     Task RemoveUnitAsync(string buildingId, string unitNumber);
 
-    Task<IEnumerable<ResidentInfo>> GetResidentsAsync(string buildingId);
+    Task<IEnumerable<ResidentInfo>> GetResidentsAsync(string buildingId, bool includeInactive = false);
     Task AddResidentAsync(string buildingId, ResidentInfoRequest resident);
     Task UpdateResidentAsync(string buildingId, Guid residentId, ResidentInfoRequest resident);
     Task MoveOutResidentAsync(string buildingId, Guid residentId);
@@ -80,6 +80,9 @@ public record ResidentInfoRequest
     public string LastName { get; init; } = "";
     public string? Email { get; init; }
     public string? Phone { get; init; }
+    public string? SecondaryPhone { get; init; }
+    public string? EmergencyContactName { get; init; }
+    public string? EmergencyContactPhone { get; init; }
     public ResidentRole Role { get; init; }
     public decimal? OwnershipShare { get; init; }
 }

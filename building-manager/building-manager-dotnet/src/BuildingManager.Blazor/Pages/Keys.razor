@@ -108,6 +108,9 @@ else
                         <MudItem xs="12" sm="6" md="3">
                             <MudTextField @bind-Value="_recipientPhone" Label="Phone" MaxLength="30" InputType="InputType.Telephone" />
                         </MudItem>
+                        <MudItem xs="12" sm="6" md="3">
+                            <MudTextField @bind-Value="_recipientIdNumber" Label="ID / document number (optional)" MaxLength="50" />
+                        </MudItem>
                         <MudItem xs="12" md="6">
                             <MudTextField @bind-Value="_purpose" Label="Purpose" MaxLength="500" Immediate="true" />
                         </MudItem>
@@ -175,7 +178,7 @@ else
                             <MudTd DataLabel="Given to">
                                 @context.RecipientName
                                 <MudText Typo="Typo.caption" Class="d-block" Color="Color.Secondary">
-                                    @BuildingLabels.RecipientType(context.RecipientType)@(context.RecipientPhone is null ? "" : $" · {context.RecipientPhone}")
+                                    @BuildingLabels.RecipientType(context.RecipientType)@(context.RecipientPhone is null ? "" : $" · {context.RecipientPhone}")@(context.RecipientIdNumber is null ? "" : $" · ID {context.RecipientIdNumber}")
                                 </MudText>
                             </MudTd>
                             <MudTd DataLabel="Purpose">@context.Purpose</MudTd>
@@ -358,6 +361,7 @@ else
     private Guid? _recipientResidentId;
     private string _recipientName = "";
     private string? _recipientPhone;
+    private string? _recipientIdNumber;
     private string _purpose = "";
     private DateTime? _returnDate;
     private TimeSpan? _returnTime;
@@ -469,6 +473,7 @@ else
                 _recipientResidentId = null;
                 _recipientName = "";
                 _recipientPhone = null;
+                _recipientIdNumber = null;
                 _purpose = "";
                 _returnDate = DateTime.Today.AddDays(1);
                 _returnTime = new TimeSpan(18, 0, 0);
@@ -543,6 +548,7 @@ else
                         RecipientResidentId = _recipientResidentId,
                         RecipientName = _recipientName.Trim(),
                         RecipientPhone = string.IsNullOrWhiteSpace(_recipientPhone) ? null : _recipientPhone.Trim(),
+                        RecipientIdNumber = string.IsNullOrWhiteSpace(_recipientIdNumber) ? null : _recipientIdNumber.Trim(),
                         Purpose = _purpose.Trim(),
                         ExpectedReturn = returnBy
                     });

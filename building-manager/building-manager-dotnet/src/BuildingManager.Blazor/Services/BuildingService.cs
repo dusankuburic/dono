@@ -103,9 +103,10 @@ public class BuildingService : IBuildingService
         await ApiErrors.EnsureSuccessAsync(response, "Could not remove the unit.");
     }
 
-    public async Task<IEnumerable<ResidentInfo>> GetResidentsAsync(string buildingId)
+    public async Task<IEnumerable<ResidentInfo>> GetResidentsAsync(string buildingId, bool includeInactive = false)
     {
-        var response = await _httpClient.GetAsync($"{Building(buildingId)}/residents");
+        var url = includeInactive ? $"{Building(buildingId)}/residents?includeInactive=true" : $"{Building(buildingId)}/residents";
+        var response = await _httpClient.GetAsync(url);
         await ApiErrors.EnsureSuccessAsync(response, "Could not load the residents.");
         return await response.Content.ReadFromJsonAsync<IEnumerable<ResidentInfo>>() ?? Enumerable.Empty<ResidentInfo>();
     }

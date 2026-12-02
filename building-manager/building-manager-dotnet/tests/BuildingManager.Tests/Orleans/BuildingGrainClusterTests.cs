@@ -511,6 +511,64 @@ public class BuildingGrainClusterTests : IClassFixture<ClusterFixture>
     }
 
     [Fact]
+    public async Task Residents_Store_Secondary_Phone_Emergency_Contact_And_Move_Out_History()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+        await grain.AddOrUpdateUnitAsync(UnitInfo("1", 50m, 100m));
+
+        var id = Guid.NewGuid();
+        await grain.AddResidentAsync(new ResidentInfo
+        {
+            Id = id,
+            FirstName = "Ana",
+            LastName = "Ilic",
+            UnitNumber = "1",
+            Role = ResidentRole.Owner,
+            Phone = "+38160111222",
+            SecondaryPhone = "+38111222333",
+            EmergencyContactName = "Marko Ilic",
+            EmergencyContactPhone = "+38164111222"
+        });
+
+        var active = (await grain.GetResidentsAsync()).Single();
+        active.SecondaryPhone.Should().Be("+38111222333");
+        active.EmergencyContactName.Should().Be("Marko Ilic");
+        active.EmergencyContactPhone.Should().Be("+38164111222");
+        active.IsActive.Should().BeTrue();
+        active.MovedOutAt.Should().BeNull();
+
+        await grain.RemoveResidentAsync(id);
+        (await grain.GetResidentsAsync()).Should().BeEmpty();
+
+        var withHistory = (await grain.GetResidentsAsync(includeInactive: true)).Single();
+        withHistory.IsActive.Should().BeFalse();
+        withHistory.MovedOutAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Key_Checkout_Preserves_Recipient_Id_Number()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+        var keyId = Guid.NewGuid();
+        await grain.AddKeyAsync(new KeyInfo { Id = keyId, Identifier = "K-ID1", Type = KeyType.EntranceMain });
+
+        var checkedOut = await grain.CheckoutKeyAsync(keyId, new KeyCheckoutRequest
+        {
+            RecipientName = "Majstor Petar",
+            RecipientType = RecipientType.Contractor,
+            RecipientIdNumber = "004512345",
+            Purpose = "Elevator repair",
+            ExpectedReturn = DateTime.UtcNow.AddHours(4)
+        });
+
+        checkedOut.CurrentCheckout!.RecipientIdNumber.Should().Be("004512345");
+        var history = await grain.GetKeyHistoryAsync(keyId);
+        history.Single().RecipientIdNumber.Should().Be("004512345");
+    }
+
+    [Fact]
     public async Task FeeStructure_Validation()
     {
         var grain = GetBuildingGrain();
