@@ -1,1 +1,5 @@
 building-manager-dotnet/infra/azure/main.json
+.zcode/
+.env.*
+appsettings.Local.json
+appsettings.*.local.json

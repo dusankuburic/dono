@@ -20,3 +20,19 @@ public class DevLoggingSmsSender : ISmsSender
         return Task.CompletedTask;
     }
 }
+
+public class UnconfiguredSmsSender : ISmsSender
+{
+    private readonly ILogger<UnconfiguredSmsSender> _logger;
+
+    public UnconfiguredSmsSender(ILogger<UnconfiguredSmsSender> logger)
+    {
+        _logger = logger;
+    }
+
+    public Task SendAsync(string toPhone, string message)
+    {
+        _logger.LogWarning("An SMS was not sent: no SMS sender is configured.");
+        return Task.CompletedTask;
+    }
+}

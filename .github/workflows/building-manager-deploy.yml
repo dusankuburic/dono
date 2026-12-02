@@ -45,7 +45,8 @@ jobs:
       - name: Current API image
         id: current
         run: |
-          app=$(az containerapp list -g "$RG" --query "[?starts_with(name, 'bm-api-')].name | [0]" -o tsv)
+          prefix=$(jq -r '.parameters.namePrefix.value' infra/azure/main.parameters.json)
+          app=$(az containerapp list -g "$RG" --query "[?starts_with(name, '${prefix}-api-')].name | [0]" -o tsv)
           image=""
           if [ -n "$app" ]; then
             image=$(az containerapp show -g "$RG" -n "$app" --query "properties.template.containers[0].image" -o tsv)
@@ -116,7 +117,7 @@ jobs:
 
       - name: Static Web App deployment token
         run: |
-          token=$(az staticwebapp secrets list --name "${{ steps.infra.outputs.staticWebAppName }}" --query properties.apiKey -o tsv)
+          token=$(az staticwebapp secrets list -g "$RG" --name "${{ steps.infra.outputs.staticWebAppName }}" --query properties.apiKey -o tsv)
           echo "::add-mask::$token"
           echo "SWA_TOKEN=$token" >> "$GITHUB_ENV"
 

@@ -5,7 +5,7 @@
     "namePrefix": { "value": "bm" },
     "staticWebAppLocation": { "value": "westeurope" },
     "minReplicas": { "value": 1 },
-    "maxReplicas": { "value": 3 },
+    "maxReplicas": { "value": 1 },
     "postgresAdminLogin": { "value": "bmadmin" },
     "postgresGeoRedundantBackup": { "value": false }
   }

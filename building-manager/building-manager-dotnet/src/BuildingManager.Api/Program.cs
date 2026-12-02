@@ -204,9 +204,13 @@ if (!string.IsNullOrEmpty(smsConnection) && !string.IsNullOrEmpty(smsFrom))
 {
     builder.Services.AddSingleton<ISmsSender>(new AcsSmsSender(smsConnection, smsFrom));
 }
-else
+else if (builder.Environment.IsDevelopment())
 {
     builder.Services.AddSingleton<ISmsSender, DevLoggingSmsSender>();
+}
+else
+{
+    builder.Services.AddSingleton<ISmsSender, UnconfiguredSmsSender>();
 }
 
 builder.Services.AddScoped<INotificationDispatcher, NotificationDispatcher>();
@@ -269,7 +273,11 @@ app.Use(async (context, next) =>
     await next();
 });
 
-app.UseHttpsRedirection();
+if (app.Urls.Any(url => url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+{
+    app.UseHttpsRedirection();
+}
+
 app.UseRateLimiter();
 app.UseCors("BlazorClient");
 app.UseAuthentication();

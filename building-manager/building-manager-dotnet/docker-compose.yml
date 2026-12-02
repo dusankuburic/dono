@@ -25,6 +25,11 @@ services:
       - "${AZURITE_PORT:-10000}:10000"
     volumes:
       - azurite_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 10000"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 
   api:
     profiles: ["app"]
@@ -37,7 +42,7 @@ services:
       postgres:
         condition: service_healthy
       azurite:
-        condition: service_started
+        condition: service_healthy
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__OrleansStorage: "Host=postgres;Port=5432;Database=building_manager_orleans;Username=postgres;Password=postgres"
@@ -45,7 +50,7 @@ services:
       Orleans__ClusterId: building-manager-compose
       Storage__BlobConnectionString: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
       Cors__AllowedOrigins__0: "http://localhost:${CLIENT_PORT:-5002}"
-      Jwt__Secret: "${JWT_SECRET:-}"
+      Jwt__Secret: "${JWT_SECRET:?Set JWT_SECRET (at least 32 characters) in .env}"
       Auth__AdminEmail: "${ADMIN_EMAIL:-}"
       Auth__AdminPassword: "${ADMIN_PASSWORD:-}"
     ports:

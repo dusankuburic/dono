@@ -16,13 +16,14 @@ param namePrefix string = 'bm'
 param apiImage string = 'mcr.microsoft.com/dotnet/samples:aspnetapp'
 
 @minValue(1)
-@maxValue(10)
-@description('One replica is cheapest; two keep the API up while a replica restarts.')
+@maxValue(1)
+@description('Keep at 1 as well, see maxReplicas.')
 param minReplicas int = 1
 
 @minValue(1)
-@maxValue(10)
-param maxReplicas int = 3
+@maxValue(1)
+@description('Must stay 1 here: Orleans silos have to reach each other replica directly, which a Consumption-only environment cannot do. Raise the limit only after moving the environment to workload profiles with a VNet.')
+param maxReplicas int = 1
 
 param postgresAdminLogin string = 'bmadmin'
 
