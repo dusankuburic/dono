@@ -1,0 +1,312 @@
+@page "/reports"
+@attribute [Authorize]
+@inject IReportService ReportService
+@inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<PageTitle>Semi-Annual Reports</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4" Style="flex-wrap: wrap;">
+    <MudText Typo="Typo.h3">Semi-Annual Reports</MudText>
+    @if (_buildingId is not null)
+    {
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+            <MudSelect T="int" Value="_year" ValueChanged="OnYearChanged" Label="Year" Dense="true" Style="width: 110px;">
+                @foreach (var y in _years)
+                {
+                    <MudSelectItem Value="@y">@y</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="int" Value="_half" ValueChanged="OnHalfChanged" Label="Period" Dense="true" Style="width: 160px;">
+                <MudSelectItem Value="1">H1 (Jan – Jun)</MudSelectItem>
+                <MudSelectItem Value="2">H2 (Jul – Dec)</MudSelectItem>
+            </MudSelect>
+        </MudStack>
+    }
+</MudStack>
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_noBuildings)
+{
+    <MudAlert Severity="Severity.Info">
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
+    </MudAlert>
+}
+else if (_loadError is not null)
+{
+    <MudAlert Severity="Severity.Error">@_loadError</MudAlert>
+}
+else if (_report is not null)
+{
+    <MudGrid Class="mb-4">
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Period Income</MudText>
+                <MudText Typo="Typo.h5">@FinanceLabels.Money(_report.TotalIncome)</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Collection rate: @_report.CollectionRate.ToString("N1")%</MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Period Expenses</MudText>
+                <MudText Typo="Typo.h5">@FinanceLabels.Money(_report.TotalExpenses)</MudText>
+                <MudText Typo="Typo.caption" Color="@(_report.Balance >= 0 ? Color.Success : Color.Error)">
+                    Balance: @FinanceLabels.Money(_report.Balance)
+                </MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Work Orders</MudText>
+                <MudText Typo="Typo.h5">@_report.WorkOrdersCompleted / @_report.WorkOrdersOpened completed</MudText>
+                <MudText Typo="Typo.caption" Color="@(_report.EmergenciesBreached48Hours > 0 ? Color.Error : Color.Secondary)">
+                    Emergencies: @_report.EmergencyCount (@_report.EmergenciesResolvedWithin48Hours within 48h, @_report.EmergenciesBreached48Hours breached)
+                </MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.body2" Color="Color.Secondary">Governance &amp; Deadlines</MudText>
+                <MudText Typo="Typo.h5">@_report.AssembliesHeld assemblies</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    @_report.DecisionsAdopted decisions · @_report.DeadlinesCompleted deadlines done
+                </MudText>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    @if (_canManage)
+    {
+        <MudPaper Class="pa-4 mb-4" Elevation="2">
+            <MudText Typo="Typo.h6" Class="mb-2">Export PDF report (ZOSZ Art. 50)</MudText>
+            <MudGrid>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_commentary" Label="Manager commentary (optional)" Lines="3" MaxLength="4000" Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_recommendations" Label="Recommendations for next period (optional)" Lines="3" MaxLength="4000" Variant="Variant.Outlined" />
+                </MudItem>
+            </MudGrid>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Class="mt-3" Style="flex-wrap: wrap;">
+                <MudCheckBox T="bool" @bind-Checked="_archiveToDocuments" Label="Also archive to Documents (Financial reports · All owners)" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                           Disabled="@_busy" OnClick="DownloadPdf">
+                    @(_busy ? "Generating..." : "Generate PDF")
+                </MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    <MudGrid>
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Expenses by category</MudText>
+                <MudTable Items="@_report.ExpensesByCategory" Dense="true" Elevation="0">
+                    <HeaderContent>
+                        <MudTh>Category</MudTh>
+                        <MudTh>Entries</MudTh>
+                        <MudTh>Amount</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd>@FinanceLabels.Category(context.Category)</MudTd>
+                        <MudTd>@context.Count</MudTd>
+                        <MudTd>@FinanceLabels.Money(context.Amount)</MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent>
+                        <MudTd Colspan="3" Class="pa-2">No expenses recorded in this period.</MudTd>
+                    </NoRecordsContent>
+                </MudTable>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Assemblies in this period</MudText>
+                <MudTable Items="@_report.Assemblies" Dense="true" Elevation="0">
+                    <HeaderContent>
+                        <MudTh>Date</MudTh>
+                        <MudTh>Location</MudTh>
+                        <MudTh>Quorum</MudTh>
+                        <MudTh>Decisions</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd>@context.Date.ToLocalTime().ToString("yyyy-MM-dd")</MudTd>
+                        <MudTd>@context.Location</MudTd>
+                        <MudTd>@(context.QuorumAchieved == true ? "Reached" : context.QuorumAchieved == false ? "Not reached" : AssemblyLabels.Status(context.Status))</MudTd>
+                        <MudTd>@context.DecisionsPassed adopted / @context.DecisionsFailed rejected</MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent>
+                        <MudTd Colspan="4" Class="pa-2">No assemblies held in this period.</MudTd>
+                    </NoRecordsContent>
+                </MudTable>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Maintenance &amp; work orders (@_report.WorkOrders.Count)</MudText>
+                <MudTable Items="@_report.WorkOrders" Dense="true" Hover="true" Elevation="0">
+                    <HeaderContent>
+                        <MudTh>Ref</MudTh>
+                        <MudTh>Problem</MudTh>
+                        <MudTh>Status</MudTh>
+                        <MudTh>48h Emergency</MudTh>
+                        <MudTh>Contractor</MudTh>
+                        <MudTh>Actual cost</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd>@context.ReferenceNumber</MudTd>
+                        <MudTd>@context.Title</MudTd>
+                        <MudTd><MudChip Size="Size.Small" Color="@BuildingLabels.WorkOrderStatus(context.Status).Color">@BuildingLabels.WorkOrderStatus(context.Status).Text</MudChip></MudTd>
+                        <MudTd>
+                            @if (!context.IsEmergency)
+                            {
+                                <span>-</span>
+                            }
+                            else if (context.MetEmergencyDeadline == true)
+                            {
+                                <MudChip Size="Size.Small" Color="Color.Success">Met (&le; 48h)</MudChip>
+                            }
+                            else if (context.MetEmergencyDeadline == false)
+                            {
+                                <MudChip Size="Size.Small" Color="Color.Error">Breached</MudChip>
+                            }
+                            else
+                            {
+                                <MudChip Size="Size.Small" Color="Color.Warning">In window</MudChip>
+                            }
+                        </MudTd>
+                        <MudTd>@(context.AssignedToName ?? "-")</MudTd>
+                        <MudTd>@(context.ActualCost is { } c ? FinanceLabels.Money(c) : "-")</MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent>
+                        <MudTd Colspan="6" Class="pa-2">No work orders opened in this period.</MudTd>
+                    </NoRecordsContent>
+                </MudTable>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    private string? _buildingId;
+    private bool _loading = true;
+    private bool _noBuildings;
+    private bool _canCreateBuildings;
+    private bool _canManage;
+    private bool _busy;
+    private string? _loadError;
+    private SemiAnnualReportData? _report;
+
+    private int _year = DateTime.Today.Year;
+    private int _half = DateTime.Today.Month <= 6 ? 1 : 2;
+    private readonly int[] _years = Enumerable.Range(0, 4).Select(i => DateTime.Today.Year - i).ToArray();
+
+    private string? _commentary;
+    private string? _recommendations;
+    private bool _archiveToDocuments = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
+            _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            if (_buildingId is null)
+            {
+                _noBuildings = true;
+                return;
+            }
+
+            _canManage = await Access.CanManageAsync(_buildingId);
+            await LoadReport();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task OnYearChanged(int value)
+    {
+        _year = value;
+        await ReloadPeriod();
+    }
+
+    private async Task OnHalfChanged(int value)
+    {
+        _half = value;
+        await ReloadPeriod();
+    }
+
+    private async Task ReloadPeriod()
+    {
+        _loading = true;
+        _loadError = null;
+        try
+        {
+            await LoadReport();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task LoadReport()
+    {
+        _report = await ReportService.GetSemiAnnualReportAsync(_buildingId!, _year, _half);
+    }
+
+    private async Task DownloadPdf()
+    {
+        if (_buildingId is null)
+            return;
+
+        _busy = true;
+        try
+        {
+            var file = await ReportService.GenerateSemiAnnualReportPdfAsync(_buildingId, new SemiAnnualReportRequest
+            {
+                Year = _year,
+                Half = _half,
+                Commentary = _commentary,
+                Recommendations = _recommendations,
+                ArchiveToDocuments = _archiveToDocuments,
+                AccessLevel = DocumentAccessLevel.AllOwners
+            });
+            await JS.SaveAsync(file);
+            Snackbar.Add(
+                _archiveToDocuments ? "Report downloaded and archived in Documents" : "Report downloaded",
+                Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
