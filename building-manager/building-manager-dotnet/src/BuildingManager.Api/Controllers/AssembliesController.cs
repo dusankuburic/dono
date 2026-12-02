@@ -104,8 +104,16 @@ public class AssembliesController : ControllerBase
 
     [HttpPost("{assemblyId:guid}/notice")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
-    public Task<AssemblyDetails> MarkNoticeSent(string buildingId, Guid assemblyId, [FromBody] NoticeRequest request) =>
-        Mutate(buildingId, assemblyId, g => g.MarkNoticeSentAsync(request.PhysicallyPosted));
+    public async Task<AssemblyDetails> MarkNoticeSent(string buildingId, Guid assemblyId, [FromBody] NoticeRequest request)
+    {
+        var details = await Mutate(buildingId, assemblyId, g => g.MarkNoticeSentAsync(request.PhysicallyPosted));
+        await _notifications.NotifyBuildingMembersAsync(buildingId, NotificationType.Assembly,
+            $"Assembly notice sent for {details.Date.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)} (UTC)",
+            details.Location,
+            $"/buildings/{Uri.EscapeDataString(buildingId)}/assemblies/{assemblyId}",
+            User.FindFirst("email")?.Value);
+        return details;
+    }
 
     [HttpPost("{assemblyId:guid}/start")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
@@ -139,8 +147,16 @@ public class AssembliesController : ControllerBase
 
     [HttpPost("{assemblyId:guid}/complete")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
-    public Task<AssemblyDetails> Complete(string buildingId, Guid assemblyId) =>
-        Mutate(buildingId, assemblyId, g => g.CompleteAsync());
+    public async Task<AssemblyDetails> Complete(string buildingId, Guid assemblyId)
+    {
+        var details = await Mutate(buildingId, assemblyId, g => g.CompleteAsync());
+        await _notifications.NotifyBuildingMembersAsync(buildingId, NotificationType.Assembly,
+            $"Assembly minutes available ({details.Date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)})",
+            details.QuorumAchieved == true ? "Quorum was reached." : "Closed without quorum.",
+            $"/buildings/{Uri.EscapeDataString(buildingId)}/assemblies/{assemblyId}/minutes",
+            User.FindFirst("email")?.Value);
+        return details;
+    }
 
     [HttpPost("{assemblyId:guid}/cancel")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]

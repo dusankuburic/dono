@@ -6,10 +6,6 @@ using Xunit;
 
 namespace BuildingManager.Tests.Orleans;
 
-/// <summary>
-/// Legal deadlines (UC-012) on the building grain: ordering, completion and
-/// validation. Overdue is computed, never stored.
-/// </summary>
 public class DeadlineClusterTests : IClassFixture<ClusterFixture>
 {
     private readonly ClusterFixture _fixture;
@@ -121,7 +117,6 @@ public class DeadlineClusterTests : IClassFixture<ClusterFixture>
         var again = await _fixture.Cluster.GrainFactory.GetGrain<INotificationGrain>(managerEmail).GetRecentAsync();
         again.Count(n => n.Title.StartsWith("Deadline due")).Should().Be(1, "no repeat within the same stage");
 
-        // Completing stops reminders even once overdue.
         await grain.CompleteDeadlineAsync(soon.Id, DateTime.UtcNow);
         await scheduler.RunSweepAsync();
         var third = await _fixture.Cluster.GrainFactory.GetGrain<INotificationGrain>(managerEmail).GetRecentAsync();

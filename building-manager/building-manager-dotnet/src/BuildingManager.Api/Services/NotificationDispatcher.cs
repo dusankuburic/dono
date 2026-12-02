@@ -19,10 +19,12 @@ public interface INotificationDispatcher
 public class NotificationDispatcher : INotificationDispatcher
 {
     private readonly IGrainFactory _grainFactory;
+    private readonly INotificationEmailSender? _emailSender;
 
-    public NotificationDispatcher(IGrainFactory grainFactory)
+    public NotificationDispatcher(IGrainFactory grainFactory, INotificationEmailSender? emailSender = null)
     {
         _grainFactory = grainFactory;
+        _emailSender = emailSender;
     }
 
     public async Task NotifyBuildingMembersAsync(string buildingId, NotificationType type,
@@ -39,11 +41,18 @@ public class NotificationDispatcher : INotificationDispatcher
     {
         foreach (var email in await _grainFactory.GetGrain<IBuildingAccessGrain>(buildingId).GetMemberEmailsAsync())
         {
-            var role = await _grainFactory.GetGrain<IUserGrain>(email.Trim().ToLowerInvariant())
-                .GetBuildingRoleAsync(buildingId);
-            if (role is BuildingRole.Manager or BuildingRole.SubstituteManager)
+            try
             {
-                await AddAsync(email, buildingId, type, title, body, link, actorEmail);
+                var role = await _grainFactory.GetGrain<IUserGrain>(email.Trim().ToLowerInvariant())
+                    .GetBuildingRoleAsync(buildingId);
+                if (role is BuildingRole.Manager or BuildingRole.SubstituteManager)
+                {
+                    await AddAsync(email, buildingId, type, title, body, link, actorEmail);
+                }
+            }
+            catch (KeyNotFoundException)
+            {
+
             }
         }
     }
@@ -59,7 +68,7 @@ public class NotificationDispatcher : INotificationDispatcher
         if (normalized.Length == 0 || string.Equals(normalized, actorEmail?.Trim().ToLowerInvariant()))
             return;
 
-        await _grainFactory.GetGrain<INotificationGrain>(normalized).AddAsync(new NotificationInfo
+        var info = new NotificationInfo
         {
             Id = Guid.NewGuid(),
             Type = type,
@@ -68,6 +77,11 @@ public class NotificationDispatcher : INotificationDispatcher
             Body = body,
             Link = link,
             CreatedAt = DateTime.UtcNow
-        });
+        };
+        await _grainFactory.GetGrain<INotificationGrain>(normalized).AddAsync(info);
+        if (_emailSender is not null)
+        {
+            await _emailSender.SendNotificationAsync(normalized, info);
+        }
     }
 }

@@ -212,6 +212,7 @@ else
     builder.Services.AddSingleton<ISmsSender, UnconfiguredSmsSender>();
 }
 
+builder.Services.AddSingleton<INotificationEmailSender, NotificationEmailSender>();
 builder.Services.AddScoped<INotificationDispatcher, NotificationDispatcher>();
 builder.Services.AddSingleton<AssemblyReportGenerator>();
 builder.Services.AddSingleton<FinanceReportGenerator>();

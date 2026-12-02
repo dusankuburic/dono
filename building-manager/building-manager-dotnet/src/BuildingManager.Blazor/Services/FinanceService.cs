@@ -16,6 +16,7 @@ public interface IFinanceService
 
     Task RecordPaymentAsync(string buildingId, PaymentDraft payment);
     Task RecordExpenseAsync(string buildingId, ExpenseDraft expense);
+    Task<PaymentReminderResult> SendPaymentRemindersAsync(string buildingId, int year, int month);
 }
 
 public record PaymentDraft(
@@ -87,5 +88,13 @@ public class FinanceService : IFinanceService
             ExpenseDate = expense.IncurredAtUtc
         });
         await ApiErrors.EnsureSuccessAsync(response, "Could not record the expense.");
+    }
+
+    public async Task<PaymentReminderResult> SendPaymentRemindersAsync(string buildingId, int year, int month)
+    {
+        var response = await _httpClient.PostAsync($"{Base(buildingId)}/reminders?year={year}&month={month}", null);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not send payment reminders.");
+        return await response.Content.ReadFromJsonAsync<PaymentReminderResult>()
+               ?? new PaymentReminderResult();
     }
 }

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using BuildingManager.Api.Authorization;
 using BuildingManager.Api.Reports;
 using BuildingManager.Api.Services;
@@ -370,6 +371,13 @@ public class BuildingsController : ControllerBase
             ReportedByResidentId = reporter?.Id ?? Guid.Empty,
             ReportedByName = reporterName
         });
+
+        var prefix = result.IsEmergency ? "Emergency work order" : "New work order";
+        await _notifications.NotifyBuildingManagersAsync(buildingId, NotificationType.WorkOrder,
+            $"{prefix} {result.ReferenceNumber}: {result.Title}",
+            string.IsNullOrWhiteSpace(result.UnitNumber) ? result.Description : $"Unit {result.UnitNumber} — {result.Description}",
+            "/workorders", User.FindFirst("email")?.Value);
+
         return StatusCode(StatusCodes.Status201Created, result);
     }
 
@@ -482,7 +490,7 @@ public class BuildingsController : ControllerBase
         [FromQuery] DateTime? from, [FromQuery] DateTime? to)
     {
         if (await CallerOwnerUnitsAsync(buildingId) is { Count: 0 })
-            return Forbid("Building finances are visible to managers and owners.");
+            return Forbidden("Building finances are visible to managers and owners.");
 
         var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
         var summary = await grain.GetFinancialSummaryAsync(from, to);
@@ -519,13 +527,19 @@ public class BuildingsController : ControllerBase
 
     [HttpGet("{buildingId}/finance/status")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
-    public async Task<ActionResult<MonthPaymentStatus>> GetPaymentStatus(string buildingId, [FromQuery] int? year, [FromQuery] int? month) =>
-    Ok(await PaymentStatusForCallerAsync(buildingId, year, month));
+    public async Task<ActionResult<MonthPaymentStatus>> GetPaymentStatus(string buildingId, [FromQuery] int? year, [FromQuery] int? month)
+    {
+        if (await CallerOwnerUnitsAsync(buildingId) is { Count: 0 })
+            return Forbidden("Building finances are visible to managers and owners.");
+        return Ok(await PaymentStatusForCallerAsync(buildingId, year, month));
+    }
 
     [HttpGet("{buildingId}/finance/status/pdf")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<IActionResult> GetPaymentStatusPdf(string buildingId, [FromQuery] int? year, [FromQuery] int? month)
     {
+        if (await CallerOwnerUnitsAsync(buildingId) is { Count: 0 })
+            return Forbidden("Building finances are visible to managers and owners.");
         var (status, building) = await StatusAndBuildingAsync(buildingId, year, month);
         return File(_financeReports.FeeStatusPdf(building, status), "application/pdf",
             $"fee-status-{status.Year}-{status.Month:D2}.pdf");
@@ -535,10 +549,66 @@ public class BuildingsController : ControllerBase
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<IActionResult> GetPaymentStatusExcel(string buildingId, [FromQuery] int? year, [FromQuery] int? month)
     {
+        if (await CallerOwnerUnitsAsync(buildingId) is { Count: 0 })
+            return Forbidden("Building finances are visible to managers and owners.");
         var (status, building) = await StatusAndBuildingAsync(buildingId, year, month);
         return File(_financeReports.FeeStatusExcel(building, status),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             $"fee-status-{status.Year}-{status.Month:D2}.xlsx");
+    }
+
+    [HttpPost("{buildingId}/finance/reminders")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<PaymentReminderResult>> SendPaymentReminders(
+        string buildingId, [FromQuery] int? year, [FromQuery] int? month)
+    {
+        var now = DateTime.UtcNow;
+        var y = year ?? now.Year;
+        var m = month ?? now.Month;
+        var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
+        var status = await grain.GetPaymentStatusAsync(y, m);
+        var unpaidUnits = status.Units
+            .Where(u => u.Expected > 0 && u.Paid < u.Expected)
+            .ToList();
+
+        var residents = (await grain.GetResidentsAsync()).ToList();
+        var unitsReminded = 0;
+        var recipientsNotified = 0;
+        var actor = User.FindFirst("email")?.Value;
+        var monthLabel = $"{y:D4}-{m:D2}";
+
+        foreach (var unit in unpaidUnits)
+        {
+            var ownerEmails = residents
+                .Where(r => r.Role is ResidentRole.Owner or ResidentRole.CoOwner
+                            && string.Equals(r.UnitNumber, unit.UnitNumber, StringComparison.OrdinalIgnoreCase)
+                            && !string.IsNullOrWhiteSpace(r.Email))
+                .Select(r => r.Email!.Trim().ToLowerInvariant())
+                .Distinct()
+                .ToList();
+
+            if (ownerEmails.Count == 0)
+                continue;
+
+            var remaining = unit.Expected - unit.Paid;
+            var body = $"Remaining balance: {remaining.ToString("N2", CultureInfo.InvariantCulture)} RSD " +
+                       $"(paid {unit.Paid.ToString("N2", CultureInfo.InvariantCulture)} of {unit.Expected.ToString("N2", CultureInfo.InvariantCulture)} RSD).";
+            unitsReminded++;
+            foreach (var email in ownerEmails)
+            {
+                await _notifications.NotifyEmailAsync(email, NotificationType.Payment,
+                    $"Fee reminder for unit {unit.UnitNumber} ({monthLabel})",
+                    body, "/finance", buildingId, actor);
+                recipientsNotified++;
+            }
+        }
+
+        return Ok(new PaymentReminderResult
+        {
+            UnitsReminded = unitsReminded,
+            RecipientsNotified = recipientsNotified
+        });
     }
 
     private async Task<MonthPaymentStatus> PaymentStatusForCallerAsync(string buildingId, int? year, int? month)
@@ -577,7 +647,7 @@ public class BuildingsController : ControllerBase
     {
         unit = unit.Trim();
         if (await CallerOwnerUnitsAsync(buildingId) is { } ownUnits && !ownUnits.Contains(unit))
-            return Forbid("Payment history is visible to managers and the unit's owners.");
+            return Forbidden("Payment history is visible to managers and the unit's owners.");
 
         var history = await _grainFactory.GetGrain<IBuildingGrain>(buildingId)
             .GetUnitPaymentHistoryAsync(unit, months ?? 12);
@@ -636,7 +706,7 @@ public class BuildingsController : ControllerBase
     public async Task<ActionResult<List<FeeStructureInfo>>> GetFeeStructures(string buildingId)
     {
         if (await CallerOwnerUnitsAsync(buildingId) is { Count: 0 })
-            return Forbid("Fee structures are visible to managers and owners.");
+            return Forbidden("Fee structures are visible to managers and owners.");
 
         return Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetFeeStructuresAsync());
     }
@@ -755,6 +825,9 @@ public class BuildingsController : ControllerBase
         await target.RevokeBuildingAccessAsync(buildingId);
         return Ok();
     }
+
+    private ObjectResult Forbidden(string detail) =>
+        Problem(detail: detail, statusCode: StatusCodes.Status403Forbidden);
 }
 
 public record CallerBuildingRole

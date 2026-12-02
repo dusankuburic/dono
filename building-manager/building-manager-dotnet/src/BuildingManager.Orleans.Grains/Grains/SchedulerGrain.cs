@@ -1,3 +1,4 @@
+using System.Globalization;
 using BuildingManager.Core.Enums;
 using BuildingManager.Orleans.Interfaces;
 using Microsoft.Extensions.Logging;
@@ -12,20 +13,43 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
     private static readonly TimeSpan FirstSweepDelay = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan SweepPeriod = TimeSpan.FromMinutes(5);
 
+    private const int DeadlineSevenDays = 1;
+    private const int DeadlineThreeDays = 2;
+    private const int DeadlineOneDay = 3;
+    private const int DeadlineOverdue = 4;
+    private const int DeadlineDone = 5;
+
+    private const int AssemblyTwoDays = 2;
+    private const int AssemblyOneDay = 3;
+    private const int AssemblyDayOf = 4;
+    private const int AssemblyDone = 5;
+
+    private const int Emergency12Hours = 1;
+    private const int Emergency24Hours = 2;
+    private const int Emergency40Hours = 3;
+    private const int Emergency48Hours = 4;
+    private const int EmergencyDone = 5;
+
+    private const int KeyOverdueNow = 1;
+    private const int KeyOverdue24Hours = 2;
+    private const int KeyOverdue72Hours = 3;
+
     private readonly IPersistentState<SchedulerState> _state;
     private readonly ILogger<SchedulerGrain> _logger;
+    private readonly INotificationEmailSender? _emailSender;
 
     public SchedulerGrain(
         [PersistentState("scheduler", "buildingStorage")] IPersistentState<SchedulerState> state,
-        ILogger<SchedulerGrain> logger)
+        ILogger<SchedulerGrain> logger,
+        INotificationEmailSender? emailSender = null)
     {
         _state = state;
         _logger = logger;
+        _emailSender = emailSender;
     }
 
     public override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
-
         await this.RegisterOrUpdateReminder(SweepReminder, FirstSweepDelay, SweepPeriod);
         await base.OnActivateAsync(cancellationToken);
     }
@@ -39,51 +63,35 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
     {
         var now = DateTime.UtcNow;
         var buildings = await GrainFactory.GetGrain<IBuildingRegistryGrain>("global").GetAllAsync();
+        var dirty = false;
 
         foreach (var building in buildings)
         {
             try
             {
                 await PublishDueAnnouncementsAsync(building.Id);
+                dirty |= await SendAssemblyRemindersAsync(building.Id, now);
+                dirty |= await SendEmergencyEscalationsAsync(building.Id, now);
+                dirty |= await SendOverdueKeyRemindersAsync(building.Id, now);
+                dirty |= await SendDeadlineRemindersAsync(building.Id, now);
+                dirty |= await SendMonthlyPaymentRemindersAsync(building.Id, now);
+            }
+            catch (KeyNotFoundException)
+            {
+                _logger.LogDebug("Skipping uninitialized building {BuildingId} during sweep", building.Id);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Announcement sweep failed for building {BuildingId}", building.Id);
+                _logger.LogWarning(ex, "Sweep failed for building {BuildingId}", building.Id);
             }
         }
 
-        if (_state.State.LastDailyPassUtc?.Date == now.Date)
-            return;
-
-        foreach (var building in buildings)
+        dirty |= PruneFinished();
+        if (dirty || _state.State.LastDailyPassUtc?.Date != now.Date)
         {
-            try
-            {
-                await DailyPassAsync(building.Id, now);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Daily pass failed for building {BuildingId}", building.Id);
-            }
+            _state.State.LastDailyPassUtc = now;
+            await _state.WriteStateAsync();
         }
-
-        _state.State.LastDailyPassUtc = now;
-        if (_state.State.AssemblyReminderStage.Count > 1_000)
-        {
-
-            var finished = _state.State.AssemblyReminderStage
-                .Where(kv => kv.Value >= Done).Select(kv => kv.Key).ToList();
-            foreach (var key in finished)
-                _state.State.AssemblyReminderStage.Remove(key);
-        }
-        if (_state.State.DeadlineReminderStage.Count > 1_000)
-        {
-            var finished = _state.State.DeadlineReminderStage
-                .Where(kv => kv.Value >= DeadlineDone).Select(kv => kv.Key).ToList();
-            foreach (var key in finished)
-                _state.State.DeadlineReminderStage.Remove(key);
-        }
-        await _state.WriteStateAsync();
     }
 
     private async Task PublishDueAnnouncementsAsync(string buildingId)
@@ -103,135 +111,316 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
         }
     }
 
-    private async Task DailyPassAsync(string buildingId, DateTime now)
+    private async Task<bool> SendAssemblyRemindersAsync(string buildingId, DateTime now)
     {
-        await SendAssemblyRemindersAsync(buildingId, now);
-        await SendManagerDigestAsync(buildingId, now);
-    }
-
-    private async Task SendAssemblyRemindersAsync(string buildingId, DateTime now)
-    {
+        var dirty = false;
         var assemblyIds = await GrainFactory.GetGrain<IAssemblyRegistryGrain>(buildingId).GetAssemblyIdsAsync();
+        List<string>? members = null;
+
         foreach (var assemblyId in assemblyIds)
         {
-            var assembly = await GrainFactory.GetGrain<IAssemblyGrain>($"{buildingId}|{assemblyId}").GetAsync();
+            AssemblyDetails assembly;
+            try
+            {
+                assembly = await GrainFactory.GetGrain<IAssemblyGrain>($"{buildingId}|{assemblyId}").GetAsync();
+            }
+            catch (KeyNotFoundException)
+            {
+                continue;
+            }
+
+            var key = $"{buildingId}|{assemblyId}";
+            if (assembly.Status is AssemblyStatus.Completed or AssemblyStatus.Cancelled)
+            {
+                if (_state.State.AssemblyReminderStage.Remove(key))
+                    dirty = true;
+                continue;
+            }
+
             if (assembly.Status != AssemblyStatus.NoticeSent)
                 continue;
 
-            var target = ReminderStage(assembly.Date - now);
-            var key = $"{buildingId}|{assemblyId}";
+            var target = AssemblyReminderStage(assembly.Date - now);
             var sent = _state.State.AssemblyReminderStage.GetValueOrDefault(key);
             if (target <= sent)
                 continue;
 
-            if (target is TwoDays or OneDayOrToday)
+            if (target is AssemblyTwoDays or AssemblyOneDay or AssemblyDayOf)
             {
-                var members = await MembersAsync(buildingId);
+                members ??= await MembersAsync(buildingId);
+                var title = target == AssemblyDayOf
+                    ? "Owners' assembly starting soon"
+                    : "Reminder: owners' assembly";
+                var link = $"/buildings/{Uri.EscapeDataString(buildingId)}/assemblies/{assemblyId}";
                 foreach (var email in members)
                 {
                     await AddNotificationAsync(email, buildingId, NotificationType.Assembly,
-                        "Reminder: owners' assembly",
-                        $"{assembly.Date:dd.MM.yyyy HH:mm} (UTC) at {assembly.Location}", "/assemblies");
+                        title,
+                        $"{assembly.Date.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)} (UTC) at {assembly.Location}",
+                        link);
                 }
             }
+
             _state.State.AssemblyReminderStage[key] = target;
+            dirty = true;
         }
+
+        return dirty;
     }
 
-    private async Task SendManagerDigestAsync(string buildingId, DateTime now)
+    private async Task<bool> SendEmergencyEscalationsAsync(string buildingId, DateTime now)
     {
+        var dirty = false;
         var building = GrainFactory.GetGrain<IBuildingGrain>(buildingId);
+        var stages = _state.State.EmergencyStage;
+        var workOrders = await building.GetWorkOrdersAsync();
+        List<string>? managers = null;
 
-        var overdueKeys = (await building.GetOverdueKeysAsync()).ToList();
-        var breachedEmergencies = (await building.GetWorkOrdersAsync())
-            .Where(w => w.IsEmergency
-                        && w.Status is not (WorkOrderStatus.Completed or WorkOrderStatus.Cancelled)
-                        && w.CreatedAt.AddHours(48) < now)
-            .ToList();
-
-        if (overdueKeys.Count > 0 || breachedEmergencies.Count > 0)
+        foreach (var w in workOrders)
         {
-            var managers = await ManagerMembersAsync(buildingId);
+            if (!w.IsEmergency)
+                continue;
+
+            var key = $"{buildingId}|{w.Id}";
+            if (w.Status is WorkOrderStatus.Completed or WorkOrderStatus.Cancelled)
+            {
+                if (stages.Remove(key))
+                    dirty = true;
+                continue;
+            }
+
+            var target = EmergencyEscalationStage(w.CreatedAt, w.EmergencyDeadline, now);
+            if (target == 0 || target <= stages.GetValueOrDefault(key))
+                continue;
+
+            managers ??= await ManagerMembersAsync(buildingId);
+            var (title, body) = EmergencyMessage(w, target);
             foreach (var email in managers)
             {
-                if (overdueKeys.Count > 0)
-                {
-                    var keys = string.Join("\n", overdueKeys.Take(5).Select(k =>
-                        $"Key {k.Identifier}{(string.IsNullOrEmpty(k.UnitNumber) ? "" : $" (unit {k.UnitNumber})")} to " +
-                        $"{k.CurrentCheckout?.RecipientName}, was due {k.CurrentCheckout?.ExpectedReturn:dd.MM.yyyy}"));
-                    await AddNotificationAsync(email, buildingId, NotificationType.WorkOrder,
-                        overdueKeys.Count == 1 ? "1 key is overdue for return" : $"{overdueKeys.Count} keys are overdue for return",
-                        keys, "/keys");
-                }
+                await AddNotificationAsync(email, buildingId, NotificationType.WorkOrder, title, body, "/workorders");
+            }
 
-                if (breachedEmergencies.Count > 0)
-                {
-                    var emergencies = string.Join("\n", breachedEmergencies.Take(5).Select(w =>
-                        $"{w.ReferenceNumber}: {w.Title} (opened {w.CreatedAt:dd.MM.yyyy})"));
-                    await AddNotificationAsync(email, buildingId, NotificationType.WorkOrder,
-                        "Emergency past the 48-hour deadline", emergencies, "/workorders");
-                }
+            stages[key] = target;
+            dirty = true;
+        }
+
+        return dirty;
+    }
+
+    private async Task<bool> SendOverdueKeyRemindersAsync(string buildingId, DateTime now)
+    {
+        var dirty = false;
+        var building = GrainFactory.GetGrain<IBuildingGrain>(buildingId);
+        var stages = _state.State.OverdueKeyStage;
+        var overdueKeys = (await building.GetOverdueKeysAsync()).ToList();
+
+        var activeKeys = new HashSet<string>(StringComparer.Ordinal);
+        var newlyOverdue = new List<(KeyInfo Key, string StateKey, int Target)>();
+
+        foreach (var key in overdueKeys)
+        {
+            if (key.CurrentCheckout is not { } checkout)
+                continue;
+
+            var stateKey = $"{buildingId}|{key.Id}|{checkout.CheckedOutAt.Ticks}";
+            activeKeys.Add(stateKey);
+
+            var target = OverdueKeyReminderStage(now - checkout.ExpectedReturn);
+            if (target > stages.GetValueOrDefault(stateKey))
+            {
+                newlyOverdue.Add((key, stateKey, target));
             }
         }
 
-        await SendDeadlineRemindersAsync(building, buildingId, now);
+        var prefix = $"{buildingId}|";
+        foreach (var stale in stages.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal) && !activeKeys.Contains(k)).ToList())
+        {
+            stages.Remove(stale);
+            dirty = true;
+        }
+
+        if (newlyOverdue.Count == 0)
+            return dirty;
+
+        var managers = await ManagerMembersAsync(buildingId);
+        var summary = string.Join("\n", newlyOverdue.Take(5).Select(item =>
+            $"Key {item.Key.Identifier}{(string.IsNullOrEmpty(item.Key.UnitNumber) ? "" : $" (unit {item.Key.UnitNumber})")} to " +
+            $"{item.Key.CurrentCheckout?.RecipientName}, was due {item.Key.CurrentCheckout?.ExpectedReturn.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)}"));
+        var title = newlyOverdue.Count == 1
+            ? "1 key is overdue for return"
+            : $"{newlyOverdue.Count} keys are overdue for return";
+
+        foreach (var email in managers)
+        {
+            await AddNotificationAsync(email, buildingId, NotificationType.WorkOrder, title, summary, "/keys");
+        }
+
+        foreach (var (_, stateKey, target) in newlyOverdue)
+        {
+            stages[stateKey] = target;
+        }
+
+        return true;
     }
 
-    /// <summary>
-    /// UC-012: reminders 7 days, 3 days and 1 day (or less) before a deadline's
-    /// due date, then an escalated overdue notice — each sent once, tracked per
-    /// deadline with a monotonically advancing stage like assembly reminders.
-    /// </summary>
-    private async Task SendDeadlineRemindersAsync(IBuildingGrain building, string buildingId, DateTime now)
+    private async Task<bool> SendDeadlineRemindersAsync(string buildingId, DateTime now)
     {
+        var dirty = false;
+        var building = GrainFactory.GetGrain<IBuildingGrain>(buildingId);
         var stages = _state.State.DeadlineReminderStage;
+        List<string>? managers = null;
+
         foreach (var deadline in await building.GetDeadlinesAsync())
         {
             var key = $"{buildingId}|{deadline.Id}";
-
             if (deadline.CompletedAtUtc is not null)
             {
-                stages[key] = DeadlineDone;
+                if (stages.Remove(key))
+                    dirty = true;
                 continue;
             }
 
-            var target = deadline.DueAtUtc <= now ? DeadlineOverdue
-                : deadline.DueAtUtc - now <= TimeSpan.FromDays(1) ? DeadlineOneDay
-                : deadline.DueAtUtc - now <= TimeSpan.FromDays(3) ? DeadlineThreeDays
-                : deadline.DueAtUtc - now <= TimeSpan.FromDays(7) ? DeadlineSevenDays
-                : 0;
-
+            var target = DeadlineStage(deadline.DueAtUtc, now);
             if (target is 0 or DeadlineDone || target <= stages.GetValueOrDefault(key))
                 continue;
 
+            var daysLeft = (deadline.DueAtUtc.Date - now.Date).Days;
             var when = target == DeadlineOverdue
-                ? $"OVERDUE (was due {deadline.DueAtUtc:dd.MM.yyyy})"
-                : $"due {deadline.DueAtUtc:dd.MM.yyyy} ({(deadline.DueAtUtc - now).Days} days left)";
-            foreach (var email in await ManagerMembersAsync(buildingId))
+                ? $"OVERDUE (was due {deadline.DueAtUtc.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)})"
+                : daysLeft <= 0
+                    ? $"due today ({deadline.DueAtUtc.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)})"
+                    : daysLeft == 1
+                        ? $"due tomorrow ({deadline.DueAtUtc.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)})"
+                        : $"due {deadline.DueAtUtc.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)} ({daysLeft} days left)";
+
+            managers ??= await ManagerMembersAsync(buildingId);
+            foreach (var email in managers)
             {
                 await AddNotificationAsync(email, buildingId, NotificationType.System,
                     $"Deadline {when}: {deadline.Title}",
                     deadline.LegalBasis, "/deadlines");
             }
+
             stages[key] = target;
+            dirty = true;
         }
+
+        return dirty;
     }
 
-    private const int DeadlineSevenDays = 1;
-    private const int DeadlineThreeDays = 2;
-    private const int DeadlineOneDay = 3;
-    private const int DeadlineOverdue = 4;
-    private const int DeadlineDone = 5;
+    private async Task<bool> SendMonthlyPaymentRemindersAsync(string buildingId, DateTime now)
+    {
+        if (now.Day < 16)
+            return false;
 
-    private const int TwoDays = 2;
-    private const int OneDayOrToday = 3;
-    private const int Done = 4;
+        var monthKey = now.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        if (_state.State.LastPaymentReminderMonth.TryGetValue(buildingId, out var sentMonth) && sentMonth == monthKey)
+            return false;
 
-    private static int ReminderStage(TimeSpan untilMeeting) =>
-        untilMeeting <= TimeSpan.Zero ? Done
-        : untilMeeting < TimeSpan.FromDays(1) ? OneDayOrToday
-        : untilMeeting < TimeSpan.FromDays(2) ? TwoDays
+        var building = GrainFactory.GetGrain<IBuildingGrain>(buildingId);
+        var status = await building.GetPaymentStatusAsync(now.Year, now.Month);
+        if (status.FeeName is null)
+            return false;
+
+        var unpaidUnits = status.Units
+            .Where(u => u.Expected > 0 && u.Paid < u.Expected
+                        && u.Standing is PaymentStanding.OneMonthBehind or PaymentStanding.TwoOrMoreMonthsBehind)
+            .ToList();
+
+        if (unpaidUnits.Count > 0)
+        {
+            var residents = (await building.GetResidentsAsync()).ToList();
+            foreach (var unit in unpaidUnits)
+            {
+                var remaining = unit.Expected - unit.Paid;
+                var ownerEmails = residents
+                    .Where(r => r.Role is ResidentRole.Owner or ResidentRole.CoOwner
+                                && string.Equals(r.UnitNumber, unit.UnitNumber, StringComparison.OrdinalIgnoreCase)
+                                && !string.IsNullOrWhiteSpace(r.Email))
+                    .Select(r => r.Email!.Trim().ToLowerInvariant())
+                    .Distinct();
+
+                foreach (var email in ownerEmails)
+                {
+                    await AddNotificationAsync(email, buildingId, NotificationType.Payment,
+                        $"Fee reminder for unit {unit.UnitNumber} ({monthKey})",
+                        $"Remaining balance: {remaining.ToString("N2", CultureInfo.InvariantCulture)} RSD (paid {unit.Paid.ToString("N2", CultureInfo.InvariantCulture)} of {unit.Expected.ToString("N2", CultureInfo.InvariantCulture)} RSD).",
+                        "/finance");
+                }
+            }
+        }
+
+        _state.State.LastPaymentReminderMonth[buildingId] = monthKey;
+        return true;
+    }
+
+    private bool PruneFinished()
+    {
+        var dirty = false;
+        dirty |= PruneAbove(_state.State.AssemblyReminderStage, AssemblyDone);
+        dirty |= PruneAbove(_state.State.DeadlineReminderStage, DeadlineDone);
+        dirty |= PruneAbove(_state.State.EmergencyStage, EmergencyDone);
+        return dirty;
+    }
+
+    private static bool PruneAbove(Dictionary<string, int> dict, int doneStage)
+    {
+        if (dict.Count <= 1_000)
+            return false;
+
+        var finished = dict.Where(kv => kv.Value >= doneStage).Select(kv => kv.Key).ToList();
+        foreach (var key in finished)
+            dict.Remove(key);
+        return finished.Count > 0;
+    }
+
+    public static int AssemblyReminderStage(TimeSpan untilMeeting) =>
+        untilMeeting <= TimeSpan.Zero ? AssemblyDone
+        : untilMeeting <= TimeSpan.FromHours(2) ? AssemblyDayOf
+        : untilMeeting <= TimeSpan.FromDays(1) ? AssemblyOneDay
+        : untilMeeting <= TimeSpan.FromDays(2) ? AssemblyTwoDays
         : 0;
+
+    public static int DeadlineStage(DateTime dueAtUtc, DateTime now) =>
+        dueAtUtc <= now ? DeadlineOverdue
+        : dueAtUtc - now <= TimeSpan.FromDays(1) ? DeadlineOneDay
+        : dueAtUtc - now <= TimeSpan.FromDays(3) ? DeadlineThreeDays
+        : dueAtUtc - now <= TimeSpan.FromDays(7) ? DeadlineSevenDays
+        : 0;
+
+    public static int EmergencyEscalationStage(DateTime createdAtUtc, DateTime? emergencyDeadlineUtc, DateTime now)
+    {
+        var deadline = emergencyDeadlineUtc ?? createdAtUtc.AddHours(48);
+        if (now >= deadline)
+            return Emergency48Hours;
+
+        var elapsed = now - createdAtUtc;
+        if (deadline - now <= TimeSpan.FromHours(8) || elapsed >= TimeSpan.FromHours(40))
+            return Emergency40Hours;
+        if (elapsed >= TimeSpan.FromHours(24))
+            return Emergency24Hours;
+        if (elapsed >= TimeSpan.FromHours(12))
+            return Emergency12Hours;
+        return 0;
+    }
+
+    public static int OverdueKeyReminderStage(TimeSpan overdueBy) =>
+        overdueBy >= TimeSpan.FromHours(72) ? KeyOverdue72Hours
+        : overdueBy >= TimeSpan.FromHours(24) ? KeyOverdue24Hours
+        : overdueBy > TimeSpan.Zero ? KeyOverdueNow
+        : 0;
+
+    private static (string Title, string Body) EmergencyMessage(WorkOrderInfo w, int stage)
+    {
+        var body = $"{w.ReferenceNumber}: {w.Title} (opened {w.CreatedAt.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)} UTC)";
+        return stage switch
+        {
+            Emergency12Hours => ("Emergency work order open 12 hours", body),
+            Emergency24Hours => ("Emergency work order open 24 hours", body),
+            Emergency40Hours => ("Emergency work order: under 8 hours to 48-hour deadline", body),
+            _ => ("Emergency past the 48-hour deadline", body)
+        };
+    }
 
     private async Task<List<string>> MembersAsync(string buildingId) =>
         await GrainFactory.GetGrain<IBuildingAccessGrain>(buildingId).GetMemberEmailsAsync();
@@ -263,7 +452,7 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
         if (normalized.Length == 0)
             return;
 
-        await GrainFactory.GetGrain<INotificationGrain>(normalized).AddAsync(new NotificationInfo
+        var info = new NotificationInfo
         {
             Id = Guid.NewGuid(),
             Type = type,
@@ -272,7 +461,12 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
             Body = body,
             Link = link,
             CreatedAt = DateTime.UtcNow
-        });
+        };
+        await GrainFactory.GetGrain<INotificationGrain>(normalized).AddAsync(info);
+        if (_emailSender is not null)
+        {
+            await _emailSender.SendNotificationAsync(normalized, info);
+        }
     }
 
     private static string? Preview(string content)
@@ -289,6 +483,11 @@ public class SchedulerState
 
     [Id(1)] public Dictionary<string, int> AssemblyReminderStage { get; set; } = new();
 
-    /// <summary>Highest reminder stage sent per deadline, keyed "{buildingId}|{deadlineId}".</summary>
     [Id(2)] public Dictionary<string, int> DeadlineReminderStage { get; set; } = new();
+
+    [Id(3)] public Dictionary<string, int> EmergencyStage { get; set; } = new();
+
+    [Id(4)] public Dictionary<string, int> OverdueKeyStage { get; set; } = new();
+
+    [Id(5)] public Dictionary<string, string> LastPaymentReminderMonth { get; set; } = new();
 }

@@ -119,7 +119,7 @@ public class DocumentsController : ControllerBase
         var allowed = await _access.CanManageAsync(buildingId)
                       || (document.AccessLevel == DocumentAccessLevel.AllOwners && await _access.IsOwnerAsync(buildingId));
         if (!allowed)
-            return Forbid("This document is shared with the building's owners only.");
+            return Problem(detail: "This document is shared with the building's owners only.", statusCode: StatusCodes.Status403Forbidden);
 
         var content = await _storage.OpenReadAsync(buildingId, documentId);
         return File(content, document.ContentType, document.FileName);

@@ -345,6 +345,13 @@ public record UnitPaymentStatus
 }
 
 [GenerateSerializer]
+public record PaymentReminderResult
+{
+    [Id(0)] public int UnitsReminded { get; init; }
+    [Id(1)] public int RecipientsNotified { get; init; }
+}
+
+[GenerateSerializer]
 public record ExpenseInfo
 {
     [Id(0)] public Guid Id { get; init; }

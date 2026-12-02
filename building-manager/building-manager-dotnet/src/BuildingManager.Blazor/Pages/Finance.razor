@@ -84,6 +84,11 @@ else
         <MudText Typo="Typo.h5" Style="min-width: 220px; text-align: center;">@FinanceLabels.MonthName(_year, _month)</MudText>
         <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" Title="Next month" Disabled="@(_busy || IsNextMonthBeyondLimit)" OnClick="@(() => ChangeMonth(1))" />
         <MudSpacer />
+        @if (_canManage && _status is { FeeName: not null } && _status.Units.Any(u => u.Expected > 0 && u.Paid < u.Expected))
+        {
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" StartIcon="@Icons.Material.Filled.NotificationsActive"
+                       Disabled="@_busy" OnClick="SendReminders">Send reminders</MudButton>
+        }
         <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.PictureAsPdf"
                    Disabled="@(_busy || _status is null)" OnClick="DownloadStatusPdf">PDF</MudButton>
         <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.GridOn"
@@ -235,6 +240,40 @@ else
 
     private Task DownloadStatusExcel() => DownloadStatus(
         (b, y, m) => ReportService.GetFeeStatusExcelAsync(b, y, m));
+
+    private async Task SendReminders()
+    {
+        var unpaidCount = _status?.Units.Count(u => u.Expected > 0 && u.Paid < u.Expected) ?? 0;
+        if (unpaidCount == 0)
+            return;
+
+        if (await DialogService.ShowMessageBox("Send payment reminders",
+                $"Send reminders to the owners of {unpaidCount} unpaid {(unpaidCount == 1 ? "unit" : "units")} for {FinanceLabels.MonthName(_year, _month)}?",
+                yesText: "Send reminders", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await FinanceService.SendPaymentRemindersAsync(_buildingId!, _year, _month);
+            Snackbar.Add(
+                result.RecipientsNotified == 0
+                    ? "No owners with email addresses on file for the unpaid units."
+                    : $"Sent {result.RecipientsNotified} reminder(s) covering {result.UnitsReminded} unit(s).",
+                result.RecipientsNotified == 0 ? Severity.Info : Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private async Task DownloadStatus(Func<string, int, int, Task<DownloadedDocument>> download)
     {
