@@ -68,6 +68,12 @@ public interface IBuildingGrain : IGrainWithStringKey
     Task<ServiceProviderInfo> AddServiceProviderAsync(ServiceProviderRequest request);
     Task<ServiceProviderInfo> UpdateServiceProviderAsync(Guid providerId, ServiceProviderRequest request);
     Task RemoveServiceProviderAsync(Guid providerId);
+
+    Task<List<ReservationInfo>> GetReservationsAsync(DateTime? fromUtc = null);
+    Task<ReservationInfo> CreateReservationAsync(CreateReservationRequest request, string requestedByEmail,
+        string? requestedByName, string? unitNumber, bool autoApprove = false);
+    Task<ReservationInfo> DecideReservationAsync(Guid reservationId, bool approve, string? note, string? decidedByName);
+    Task<ReservationInfo> CancelReservationAsync(Guid reservationId, string callerEmail, bool canManage);
 }
 
 [GenerateSerializer]
@@ -476,4 +482,39 @@ public record ServiceProviderRequest
     [Id(10)] public ServiceProviderFlag Flag { get; init; }
     [Id(11)][MaxLength(2000)]
     public string? Notes { get; init; }
+}
+
+[GenerateSerializer]
+public record ReservationInfo
+{
+    [Id(0)] public Guid Id { get; init; }
+    [Id(1)] public string AreaName { get; init; } = string.Empty;
+    [Id(2)] public DateTime StartUtc { get; init; }
+    [Id(3)] public DateTime EndUtc { get; init; }
+    [Id(4)] public string Purpose { get; init; } = string.Empty;
+    [Id(5)] public int? ExpectedGuests { get; init; }
+    [Id(6)] public string? ContactPhone { get; init; }
+    [Id(7)] public string? RequestedByEmail { get; init; }
+    [Id(8)] public string? RequestedByName { get; init; }
+    [Id(9)] public string? UnitNumber { get; init; }
+    [Id(10)] public ReservationStatus Status { get; init; }
+    [Id(11)] public string? DecisionNote { get; init; }
+    [Id(12)] public string? DecidedByName { get; init; }
+    [Id(13)] public DateTime? DecidedAtUtc { get; init; }
+    [Id(14)] public DateTime CreatedAtUtc { get; init; }
+}
+
+[GenerateSerializer]
+public record CreateReservationRequest
+{
+    [Id(0)][Required, MaxLength(120)]
+    public string AreaName { get; init; } = string.Empty;
+    [Id(1)] public DateTime StartUtc { get; init; }
+    [Id(2)] public DateTime EndUtc { get; init; }
+    [Id(3)][Required, MaxLength(500)]
+    public string Purpose { get; init; } = string.Empty;
+    [Id(4)][Range(1, 200)]
+    public int? ExpectedGuests { get; init; }
+    [Id(5)][Phone, MaxLength(30)]
+    public string? ContactPhone { get; init; }
 }

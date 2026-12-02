@@ -812,6 +812,105 @@ public class BuildingsController : ControllerBase
         return Ok();
     }
 
+    [HttpGet("{buildingId}/reservations")]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<List<ReservationInfo>>> GetReservations(
+        string buildingId, [FromQuery] DateTime? from = null)
+    {
+        var canManage = await _access.CanManageAsync(buildingId);
+        var email = _access.Email;
+        var list = await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetReservationsAsync(from);
+        if (canManage)
+            return Ok(list);
+
+        return Ok(list.Select(r =>
+            string.Equals(r.RequestedByEmail, email, StringComparison.OrdinalIgnoreCase)
+                ? r
+                : r with { RequestedByEmail = null, ContactPhone = null }).ToList());
+    }
+
+    [HttpPost("{buildingId}/reservations")]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<ReservationInfo>> CreateReservation(
+        string buildingId, [FromBody] CreateReservationRequest request)
+    {
+        var email = _access.Email;
+        if (string.IsNullOrWhiteSpace(email))
+            return Unauthorized();
+
+        var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
+        var canManage = await _access.CanManageAsync(buildingId);
+        var resident = (await grain.GetResidentsAsync())
+            .FirstOrDefault(r => string.Equals(r.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase));
+
+        var created = await grain.CreateReservationAsync(
+            request, email, UserDisplayName(), resident?.UnitNumber, autoApprove: canManage);
+
+        if (created.Status == ReservationStatus.Pending)
+        {
+            await _notifications.NotifyBuildingManagersAsync(buildingId, NotificationType.System,
+                $"Reservation request: {created.AreaName}",
+                $"{created.RequestedByName ?? email} requested {created.StartUtc.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)}–{created.EndUtc.ToString("HH:mm", CultureInfo.InvariantCulture)} UTC ({created.Purpose})",
+                "/reservations", email);
+        }
+
+        return StatusCode(StatusCodes.Status201Created, created);
+    }
+
+    [HttpPost("{buildingId}/reservations/{reservationId:guid}/approve")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<ReservationInfo>> ApproveReservation(
+        string buildingId, Guid reservationId, [FromBody] ReservationDecisionRequest? request)
+    {
+        var updated = await _grainFactory.GetGrain<IBuildingGrain>(buildingId)
+            .DecideReservationAsync(reservationId, approve: true, request?.Note, UserDisplayName());
+
+        if (!string.IsNullOrWhiteSpace(updated.RequestedByEmail))
+        {
+            await _notifications.NotifyEmailAsync(updated.RequestedByEmail, NotificationType.System,
+                $"Reservation approved: {updated.AreaName}",
+                $"{updated.StartUtc.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)} UTC" +
+                (string.IsNullOrWhiteSpace(updated.DecisionNote) ? "" : $" — {updated.DecisionNote}"),
+                "/reservations", buildingId, _access.Email);
+        }
+
+        return Ok(updated);
+    }
+
+    [HttpPost("{buildingId}/reservations/{reservationId:guid}/decline")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<ReservationInfo>> DeclineReservation(
+        string buildingId, Guid reservationId, [FromBody] ReservationDecisionRequest? request)
+    {
+        var updated = await _grainFactory.GetGrain<IBuildingGrain>(buildingId)
+            .DecideReservationAsync(reservationId, approve: false, request?.Note, UserDisplayName());
+
+        if (!string.IsNullOrWhiteSpace(updated.RequestedByEmail))
+        {
+            await _notifications.NotifyEmailAsync(updated.RequestedByEmail, NotificationType.System,
+                $"Reservation declined: {updated.AreaName}",
+                string.IsNullOrWhiteSpace(updated.DecisionNote) ? "Declined by manager." : updated.DecisionNote,
+                "/reservations", buildingId, _access.Email);
+        }
+
+        return Ok(updated);
+    }
+
+    [HttpDelete("{buildingId}/reservations/{reservationId:guid}")]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<ReservationInfo>> CancelReservation(string buildingId, Guid reservationId)
+    {
+        var email = _access.Email;
+        if (string.IsNullOrWhiteSpace(email))
+            return Unauthorized();
+
+        var canManage = await _access.CanManageAsync(buildingId);
+        return Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId)
+            .CancelReservationAsync(reservationId, email, canManage));
+    }
+
     [HttpGet("{buildingId}/role")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<ActionResult<CallerBuildingRole>> GetCallerRole(string buildingId)
@@ -1079,6 +1178,12 @@ public record CreateAnnouncementRequest
 public record PinRequest
 {
     public bool Pinned { get; init; }
+}
+
+public record ReservationDecisionRequest
+{
+    [MaxLength(500)]
+    public string? Note { get; init; }
 }
 
 public record PaymentInfoRequest

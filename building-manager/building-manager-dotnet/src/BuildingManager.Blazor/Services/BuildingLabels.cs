@@ -54,6 +54,24 @@ public static class BuildingLabels
         _ => (status.ToString(), Color.Default)
     };
 
+    public static (string Text, Color Color) ReservationStatus(ReservationStatus status) => status switch
+    {
+        Core.Enums.ReservationStatus.Pending => ("Pending approval", Color.Warning),
+        Core.Enums.ReservationStatus.Approved => ("Approved", Color.Success),
+        Core.Enums.ReservationStatus.Declined => ("Declined", Color.Error),
+        Core.Enums.ReservationStatus.Cancelled => ("Cancelled", Color.Default),
+        _ => (status.ToString(), Color.Default)
+    };
+
+    public static readonly string[] CommonAreas =
+    {
+        "Common room",
+        "Laundry room",
+        "Roof terrace",
+        "Courtyard / BBQ area",
+        "Bicycle / storage room"
+    };
+
     public static string KeyType(KeyType type) => type switch
     {
         Core.Enums.KeyType.EntranceMain => "Main entrance",

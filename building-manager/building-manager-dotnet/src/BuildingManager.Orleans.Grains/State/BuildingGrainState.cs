@@ -215,3 +215,23 @@ public class ServiceProviderState
     [Id(13)] public bool IsActive { get; set; } = true;
     [Id(14)] public DateTime CreatedAtUtc { get; set; }
 }
+
+[GenerateSerializer]
+public class CommonAreaReservationState
+{
+    [Id(0)] public Guid Id { get; set; }
+    [Id(1)] public string AreaName { get; set; } = string.Empty;
+    [Id(2)] public DateTime StartUtc { get; set; }
+    [Id(3)] public DateTime EndUtc { get; set; }
+    [Id(4)] public string Purpose { get; set; } = string.Empty;
+    [Id(5)] public int? ExpectedGuests { get; set; }
+    [Id(6)] public string? ContactPhone { get; set; }
+    [Id(7)] public string RequestedByEmail { get; set; } = string.Empty;
+    [Id(8)] public string? RequestedByName { get; set; }
+    [Id(9)] public string? UnitNumber { get; set; }
+    [Id(10)] public ReservationStatus Status { get; set; } = ReservationStatus.Pending;
+    [Id(11)] public string? DecisionNote { get; set; }
+    [Id(12)] public string? DecidedByName { get; set; }
+    [Id(13)] public DateTime? DecidedAtUtc { get; set; }
+    [Id(14)] public DateTime CreatedAtUtc { get; set; }
+}

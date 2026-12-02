@@ -54,6 +54,12 @@ public interface IBuildingService
     Task<ServiceProviderInfo> AddServiceProviderAsync(string buildingId, ServiceProviderRequest request);
     Task<ServiceProviderInfo> UpdateServiceProviderAsync(string buildingId, Guid providerId, ServiceProviderRequest request);
     Task RemoveServiceProviderAsync(string buildingId, Guid providerId);
+
+    Task<List<ReservationInfo>> GetReservationsAsync(string buildingId, DateTime? fromUtc = null);
+    Task<ReservationInfo> CreateReservationAsync(string buildingId, CreateReservationRequest request);
+    Task<ReservationInfo> ApproveReservationAsync(string buildingId, Guid reservationId, string? note = null);
+    Task<ReservationInfo> DeclineReservationAsync(string buildingId, Guid reservationId, string? note = null);
+    Task<ReservationInfo> CancelReservationAsync(string buildingId, Guid reservationId);
 }
 
 public record BuildingInfoRequest

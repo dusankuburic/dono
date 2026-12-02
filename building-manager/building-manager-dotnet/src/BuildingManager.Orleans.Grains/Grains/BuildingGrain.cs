@@ -1485,6 +1485,134 @@ public class BuildingGrain : Grain, IBuildingGrain
         };
     }
 
+    public Task<List<ReservationInfo>> GetReservationsAsync(DateTime? fromUtc = null)
+    {
+        EnsureInitialized();
+        var cutoff = fromUtc is { } f ? UtcDateTime.Normalize(f) : (DateTime?)null;
+        var list = _state.State.Reservations.Values
+            .Where(r => cutoff is null || r.EndUtc >= cutoff.Value)
+            .OrderBy(r => r.StartUtc)
+            .Select(MapReservationToInfo)
+            .ToList();
+        return Task.FromResult(list);
+    }
+
+    public async Task<ReservationInfo> CreateReservationAsync(
+        CreateReservationRequest request,
+        string requestedByEmail,
+        string? requestedByName,
+        string? unitNumber,
+        bool autoApprove = false)
+    {
+        EnsureInitialized();
+        if (string.IsNullOrWhiteSpace(request.AreaName))
+            throw new ArgumentException("Choose a common area to reserve.", nameof(request));
+        if (string.IsNullOrWhiteSpace(request.Purpose))
+            throw new ArgumentException("Enter the purpose of the reservation.", nameof(request));
+
+        var now = DateTime.UtcNow;
+        var start = UtcDateTime.Normalize(request.StartUtc);
+        var end = UtcDateTime.Normalize(request.EndUtc);
+
+        if (start < now.AddMinutes(-5))
+            throw new ArgumentException("Reservation start time must be in the future.", nameof(request));
+        if (end <= start)
+            throw new ArgumentException("Reservation end time must be after the start time.", nameof(request));
+        if (end - start > TimeSpan.FromHours(24))
+            throw new ArgumentException("A reservation cannot exceed 24 hours.", nameof(request));
+        if (request.ExpectedGuests is < 1 or > 200)
+            throw new ArgumentException("Expected guests must be between 1 and 200.", nameof(request));
+
+        var area = request.AreaName.Trim();
+        var conflict = _state.State.Reservations.Values.Any(r =>
+            r.Status is ReservationStatus.Pending or ReservationStatus.Approved
+            && string.Equals(r.AreaName, area, StringComparison.OrdinalIgnoreCase)
+            && r.StartUtc < end && r.EndUtc > start);
+        if (conflict)
+            throw new InvalidOperationException($"{area} is already reserved during that time slot.");
+
+        var state = new CommonAreaReservationState
+        {
+            Id = Guid.NewGuid(),
+            AreaName = area,
+            StartUtc = start,
+            EndUtc = end,
+            Purpose = request.Purpose.Trim(),
+            ExpectedGuests = request.ExpectedGuests,
+            ContactPhone = string.IsNullOrWhiteSpace(request.ContactPhone) ? null : request.ContactPhone.Trim(),
+            RequestedByEmail = requestedByEmail.Trim().ToLowerInvariant(),
+            RequestedByName = string.IsNullOrWhiteSpace(requestedByName) ? null : requestedByName.Trim(),
+            UnitNumber = string.IsNullOrWhiteSpace(unitNumber) ? null : unitNumber.Trim(),
+            Status = autoApprove ? ReservationStatus.Approved : ReservationStatus.Pending,
+            DecidedByName = autoApprove ? requestedByName : null,
+            DecidedAtUtc = autoApprove ? now : null,
+            CreatedAtUtc = now
+        };
+
+        _state.State.Reservations[state.Id] = state;
+        _state.State.UpdatedAt = now;
+        await _state.WriteStateAsync();
+        return MapReservationToInfo(state);
+    }
+
+    public async Task<ReservationInfo> DecideReservationAsync(
+        Guid reservationId, bool approve, string? note, string? decidedByName)
+    {
+        EnsureInitialized();
+        if (!_state.State.Reservations.TryGetValue(reservationId, out var state))
+            throw new KeyNotFoundException($"Reservation {reservationId} not found");
+
+        if (state.Status != ReservationStatus.Pending)
+            throw new InvalidOperationException($"Reservation is already {state.Status}.");
+
+        var now = DateTime.UtcNow;
+        state.Status = approve ? ReservationStatus.Approved : ReservationStatus.Declined;
+        state.DecisionNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        state.DecidedByName = string.IsNullOrWhiteSpace(decidedByName) ? null : decidedByName.Trim();
+        state.DecidedAtUtc = now;
+        _state.State.UpdatedAt = now;
+        await _state.WriteStateAsync();
+        return MapReservationToInfo(state);
+    }
+
+    public async Task<ReservationInfo> CancelReservationAsync(Guid reservationId, string callerEmail, bool canManage)
+    {
+        EnsureInitialized();
+        if (!_state.State.Reservations.TryGetValue(reservationId, out var state))
+            throw new KeyNotFoundException($"Reservation {reservationId} not found");
+
+        var isOwner = string.Equals(state.RequestedByEmail, callerEmail.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (!canManage && !isOwner)
+            throw new InvalidOperationException("You can only cancel your own reservations.");
+
+        if (state.Status is ReservationStatus.Cancelled or ReservationStatus.Declined)
+            return MapReservationToInfo(state);
+
+        state.Status = ReservationStatus.Cancelled;
+        _state.State.UpdatedAt = DateTime.UtcNow;
+        await _state.WriteStateAsync();
+        return MapReservationToInfo(state);
+    }
+
+    private static ReservationInfo MapReservationToInfo(CommonAreaReservationState r) => new()
+    {
+        Id = r.Id,
+        AreaName = r.AreaName,
+        StartUtc = r.StartUtc,
+        EndUtc = r.EndUtc,
+        Purpose = r.Purpose,
+        ExpectedGuests = r.ExpectedGuests,
+        ContactPhone = r.ContactPhone,
+        RequestedByEmail = r.RequestedByEmail,
+        RequestedByName = r.RequestedByName,
+        UnitNumber = r.UnitNumber,
+        Status = r.Status,
+        DecisionNote = r.DecisionNote,
+        DecidedByName = r.DecidedByName,
+        DecidedAtUtc = r.DecidedAtUtc,
+        CreatedAtUtc = r.CreatedAtUtc
+    };
+
     private static KeyInfo MapKeyToInfo(KeyState k) => new()
     {
         Id = k.Id,
@@ -1566,6 +1694,7 @@ public class BuildingAggregateState
     [Id(22)] public Dictionary<Guid, DeadlineState> Deadlines { get; set; } = new();
     [Id(23)] public CommunityRegistrationState? Registration { get; set; }
     [Id(24)] public Dictionary<Guid, ServiceProviderState> ServiceProviders { get; set; } = new();
+    [Id(25)] public Dictionary<Guid, CommonAreaReservationState> Reservations { get; set; } = new();
 
     [Id(30)] public int WorkOrderYear { get; set; }
     [Id(31)] public int WorkOrderSequence { get; set; }

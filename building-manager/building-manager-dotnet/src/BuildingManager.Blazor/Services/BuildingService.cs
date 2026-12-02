@@ -304,4 +304,46 @@ public class BuildingService : IBuildingService
         var response = await _httpClient.DeleteAsync($"{Building(buildingId)}/providers/{providerId}");
         await ApiErrors.EnsureSuccessAsync(response, "Could not remove the service provider.");
     }
+
+    public async Task<List<ReservationInfo>> GetReservationsAsync(string buildingId, DateTime? fromUtc = null)
+    {
+        var url = fromUtc is { } f
+            ? $"{Building(buildingId)}/reservations?from={Uri.EscapeDataString(f.ToString("O"))}"
+            : $"{Building(buildingId)}/reservations";
+        var response = await _httpClient.GetAsync(url);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not load reservations.");
+        return await response.Content.ReadFromJsonAsync<List<ReservationInfo>>() ?? new List<ReservationInfo>();
+    }
+
+    public async Task<ReservationInfo> CreateReservationAsync(string buildingId, CreateReservationRequest request)
+    {
+        var response = await _httpClient.PostAsJsonAsync($"{Building(buildingId)}/reservations", request);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not create the reservation.");
+        return await response.Content.ReadFromJsonAsync<ReservationInfo>()
+            ?? throw new InvalidOperationException("The API returned an empty reservation response.");
+    }
+
+    public async Task<ReservationInfo> ApproveReservationAsync(string buildingId, Guid reservationId, string? note = null)
+    {
+        var response = await _httpClient.PostAsJsonAsync($"{Building(buildingId)}/reservations/{reservationId}/approve", new { Note = note });
+        await ApiErrors.EnsureSuccessAsync(response, "Could not approve the reservation.");
+        return await response.Content.ReadFromJsonAsync<ReservationInfo>()
+            ?? throw new InvalidOperationException("The API returned an empty reservation response.");
+    }
+
+    public async Task<ReservationInfo> DeclineReservationAsync(string buildingId, Guid reservationId, string? note = null)
+    {
+        var response = await _httpClient.PostAsJsonAsync($"{Building(buildingId)}/reservations/{reservationId}/decline", new { Note = note });
+        await ApiErrors.EnsureSuccessAsync(response, "Could not decline the reservation.");
+        return await response.Content.ReadFromJsonAsync<ReservationInfo>()
+            ?? throw new InvalidOperationException("The API returned an empty reservation response.");
+    }
+
+    public async Task<ReservationInfo> CancelReservationAsync(string buildingId, Guid reservationId)
+    {
+        var response = await _httpClient.DeleteAsync($"{Building(buildingId)}/reservations/{reservationId}");
+        await ApiErrors.EnsureSuccessAsync(response, "Could not cancel the reservation.");
+        return await response.Content.ReadFromJsonAsync<ReservationInfo>()
+            ?? throw new InvalidOperationException("The API returned an empty reservation response.");
+    }
 }

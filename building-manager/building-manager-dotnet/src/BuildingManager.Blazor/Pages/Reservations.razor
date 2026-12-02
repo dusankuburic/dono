@@ -1,0 +1,365 @@
+@page "/reservations"
+@attribute [Authorize]
+@inject IBuildingService BuildingService
+@inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+
+<PageTitle>Common Areas</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4">
+    <MudText Typo="Typo.h3">Common Areas</MudText>
+    @if (_buildingId is not null && !_booking && _loadError is null)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.EventAvailable" OnClick="StartBooking">
+            Reserve an area
+        </MudButton>
+    }
+</MudStack>
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_noBuildings)
+{
+    <MudAlert Severity="Severity.Info">
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
+    </MudAlert>
+}
+else if (_loadError is not null)
+{
+    <MudAlert Severity="Severity.Error">@_loadError</MudAlert>
+}
+else
+{
+    @if (_booking)
+    {
+        <MudPaper Class="pa-4 mb-4" Elevation="2">
+            <MudText Typo="Typo.h6" Class="mb-2">New common area reservation</MudText>
+            <MudGrid>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudSelect T="string" Value="_areaPreset" ValueChanged="OnAreaPresetChanged" Label="Facility">
+                        @foreach (var area in BuildingLabels.CommonAreas)
+                        {
+                            <MudSelectItem Value="@area">@area</MudSelectItem>
+                        }
+                        <MudSelectItem Value="@("custom")">Other facility...</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                @if (_areaPreset == "custom")
+                {
+                    <MudItem xs="12" sm="6" md="4">
+                        <MudTextField @bind-Value="_customArea" Label="Facility name" MaxLength="120" Immediate="true" />
+                    </MudItem>
+                }
+                <MudItem xs="12" sm="4" md="3">
+                    <MudDatePicker @bind-Date="_date" Label="Date" MinDate="DateTime.Today" DateFormat="yyyy-MM-dd" />
+                </MudItem>
+                <MudItem xs="6" sm="4" md="2">
+                    <MudTimePicker @bind-Time="_startTime" Label="From" AmPm="false" />
+                </MudItem>
+                <MudItem xs="6" sm="4" md="2">
+                    <MudTimePicker @bind-Time="_endTime" Label="To" AmPm="false" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_purpose" Label="Purpose" MaxLength="500" Immediate="true" Placeholder="e.g. Family birthday gathering, laundry" />
+                </MudItem>
+                <MudItem xs="6" md="3">
+                    <MudNumericField T="int?" @bind-Value="_guests" Label="Expected people" Min="1" Max="200" />
+                </MudItem>
+                <MudItem xs="6" md="3">
+                    <MudTextField @bind-Value="_phone" Label="Contact phone (optional)" MaxLength="30" InputType="InputType.Telephone" />
+                </MudItem>
+            </MudGrid>
+            @if (_formError is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_formError</MudAlert>
+            }
+            <MudStack Row="true" Spacing="2" Class="mt-4">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_busy" OnClick="SubmitBooking">
+                    @(_canManage ? "Book now" : "Submit request")
+                </MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@_busy" OnClick="@(() => { _booking = false; _formError = null; })">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-3" Style="flex-wrap: wrap;">
+        <MudSelect T="string" @bind-Value="_areaFilter" Label="Facility" Clearable="true" Style="min-width: 190px; max-width: 240px;">
+            @foreach (var area in AllAreas)
+            {
+                <MudSelectItem Value="@area">@area</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSwitch T="bool" Checked="_showPast" CheckedChanged="TogglePast" Label="Include past" Color="Color.Primary" />
+        <MudText Typo="Typo.body2" Color="Color.Secondary">@Filtered.Count() reservation(s)</MudText>
+    </MudStack>
+
+    <MudTable Items="@Filtered" Hover="true" Striped="true" Breakpoint="Breakpoint.Sm">
+        <HeaderContent>
+            <MudTh>Facility</MudTh>
+            <MudTh>When</MudTh>
+            <MudTh>Purpose</MudTh>
+            <MudTh>Booked by</MudTh>
+            <MudTh>Status</MudTh>
+            <MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            @{ var (statusText, statusColor) = BuildingLabels.ReservationStatus(context.Status); }
+            <MudTd DataLabel="Facility"><b>@context.AreaName</b></MudTd>
+            <MudTd DataLabel="When">
+                @context.StartUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm") – @context.EndUtc.ToLocalTime().ToString("HH:mm")
+            </MudTd>
+            <MudTd DataLabel="Purpose">
+                @context.Purpose
+                @if (context.ExpectedGuests is { } g)
+                {
+                    <MudText Typo="Typo.caption" Class="d-block" Color="Color.Secondary">@g people</MudText>
+                }
+                @if (!string.IsNullOrWhiteSpace(context.DecisionNote))
+                {
+                    <MudText Typo="Typo.caption" Class="d-block" Color="Color.Secondary">Note: @context.DecisionNote</MudText>
+                }
+            </MudTd>
+            <MudTd DataLabel="Booked by">
+                @(context.RequestedByName ?? "Resident")@(context.UnitNumber is null ? "" : $" (unit {context.UnitNumber})")
+                @if (!string.IsNullOrWhiteSpace(context.ContactPhone))
+                {
+                    <MudText Typo="Typo.caption" Class="d-block" Color="Color.Secondary">@context.ContactPhone</MudText>
+                }
+            </MudTd>
+            <MudTd DataLabel="Status"><MudChip Size="Size.Small" Color="@statusColor">@statusText</MudChip></MudTd>
+            <MudTd Style="text-align: right; white-space: nowrap;">
+                @if (_canManage && context.Status == ReservationStatus.Pending)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Success" Disabled="@_busy"
+                               OnClick="@(() => Decide(context, true))">Approve</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="@_busy"
+                               OnClick="@(() => Decide(context, false))">Decline</MudButton>
+                }
+                @if ((_canManage || IsOwn(context)) && context.Status is ReservationStatus.Pending or ReservationStatus.Approved)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Default" Disabled="@_busy"
+                               OnClick="@(() => Cancel(context))">Cancel</MudButton>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudTd Colspan="6" Class="pa-4" Style="text-align: center;">No reservations scheduled.</MudTd>
+        </NoRecordsContent>
+    </MudTable>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthState { get; set; }
+
+    private string? _buildingId;
+    private string? _currentEmail;
+    private bool _loading = true;
+    private bool _noBuildings;
+    private bool _canCreateBuildings;
+    private bool _canManage;
+    private bool _busy;
+    private string? _loadError;
+
+    private List<ReservationInfo> _reservations = new();
+    private string? _areaFilter;
+    private bool _showPast;
+
+    private bool _booking;
+    private string _areaPreset = BuildingLabels.CommonAreas[0];
+    private string _customArea = string.Empty;
+    private DateTime? _date = DateTime.Today.AddDays(1);
+    private TimeSpan? _startTime = new TimeSpan(16, 0, 0);
+    private TimeSpan? _endTime = new TimeSpan(19, 0, 0);
+    private string _purpose = string.Empty;
+    private int? _guests;
+    private string? _phone;
+    private string? _formError;
+
+    private IEnumerable<string> AllAreas => BuildingLabels.CommonAreas
+        .Concat(_reservations.Select(r => r.AreaName))
+        .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    private IEnumerable<ReservationInfo> Filtered => _reservations
+        .Where(r => string.IsNullOrWhiteSpace(_areaFilter) || string.Equals(r.AreaName, _areaFilter, StringComparison.OrdinalIgnoreCase));
+
+    private bool IsOwn(ReservationInfo r) =>
+        _currentEmail is not null && string.Equals(r.RequestedByEmail, _currentEmail, StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (AuthState is not null)
+            {
+                _currentEmail = (await AuthState).User.FindFirst("email")?.Value;
+            }
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
+            _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            if (_buildingId is null)
+            {
+                _noBuildings = true;
+                return;
+            }
+
+            _canManage = await Access.CanManageAsync(_buildingId);
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task Load()
+    {
+        _reservations = await BuildingService.GetReservationsAsync(_buildingId!, _showPast ? null : DateTime.UtcNow.AddHours(-1));
+    }
+
+    private async Task TogglePast(bool value)
+    {
+        _showPast = value;
+        try
+        {
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    private void StartBooking()
+    {
+        _booking = true;
+        _areaPreset = BuildingLabels.CommonAreas[0];
+        _customArea = string.Empty;
+        _date = DateTime.Today.AddDays(1);
+        _startTime = new TimeSpan(16, 0, 0);
+        _endTime = new TimeSpan(19, 0, 0);
+        _purpose = string.Empty;
+        _guests = null;
+        _phone = null;
+        _formError = null;
+    }
+
+    private void OnAreaPresetChanged(string value) => _areaPreset = value;
+
+    private async Task SubmitBooking()
+    {
+        _formError = null;
+        var area = _areaPreset == "custom" ? _customArea.Trim() : _areaPreset;
+        if (string.IsNullOrWhiteSpace(area))
+        {
+            _formError = "Enter the name of the facility.";
+            return;
+        }
+        if (_date is not { } day || _startTime is not { } start || _endTime is not { } end)
+        {
+            _formError = "Choose the date, start time, and end time.";
+            return;
+        }
+        if (end <= start)
+        {
+            _formError = "End time must be after start time.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_purpose))
+        {
+            _formError = "Enter the purpose of the reservation.";
+            return;
+        }
+
+        var startUtc = DateTime.SpecifyKind(day.Date + start, DateTimeKind.Local).ToUniversalTime();
+        var endUtc = DateTime.SpecifyKind(day.Date + end, DateTimeKind.Local).ToUniversalTime();
+
+        _busy = true;
+        try
+        {
+            var created = await BuildingService.CreateReservationAsync(_buildingId!, new CreateReservationRequest
+            {
+                AreaName = area,
+                StartUtc = startUtc,
+                EndUtc = endUtc,
+                Purpose = _purpose.Trim(),
+                ExpectedGuests = _guests,
+                ContactPhone = string.IsNullOrWhiteSpace(_phone) ? null : _phone.Trim()
+            });
+            Snackbar.Add(
+                created.Status == ReservationStatus.Approved ? $"{area} reserved" : "Reservation request sent for approval",
+                Severity.Success);
+            _booking = false;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _formError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Decide(ReservationInfo reservation, bool approve)
+    {
+        _busy = true;
+        try
+        {
+            if (approve)
+                await BuildingService.ApproveReservationAsync(_buildingId!, reservation.Id);
+            else
+                await BuildingService.DeclineReservationAsync(_buildingId!, reservation.Id, "Declined by manager");
+
+            Snackbar.Add(approve ? "Reservation approved" : "Reservation declined", approve ? Severity.Success : Severity.Info);
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Cancel(ReservationInfo reservation)
+    {
+        if (await DialogService.ShowMessageBox("Cancel reservation",
+                $"Cancel the reservation for {reservation.AreaName} on {reservation.StartUtc.ToLocalTime():yyyy-MM-dd HH:mm}?",
+                yesText: "Cancel reservation", cancelText: "Back") != true)
+            return;
+
+        _busy = true;
+        try
+        {
+            await BuildingService.CancelReservationAsync(_buildingId!, reservation.Id);
+            Snackbar.Add("Reservation cancelled", Severity.Info);
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

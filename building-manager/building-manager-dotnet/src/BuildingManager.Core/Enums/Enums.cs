@@ -247,3 +247,11 @@ public enum ServiceProviderFlag
     Preferred = 1,
     Avoid = 2
 }
+
+public enum ReservationStatus
+{
+    Pending = 1,
+    Approved = 2,
+    Declined = 3,
+    Cancelled = 4
+}

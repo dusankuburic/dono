@@ -664,6 +664,50 @@ public class BuildingGrainClusterTests : IClassFixture<ClusterFixture>
     }
 
     [Fact]
+    public async Task Common_Area_Reservations_Detect_Conflicts_Support_Approval_And_Free_Declined_Slots()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+
+        var start = DateTime.UtcNow.AddDays(2);
+        var end = start.AddHours(3);
+
+        var first = await grain.CreateReservationAsync(new CreateReservationRequest
+        {
+            AreaName = "Common room",
+            StartUtc = start,
+            EndUtc = end,
+            Purpose = "Birthday gathering",
+            ExpectedGuests = 15
+        }, "ana@test.local", "Ana", "1", autoApprove: false);
+        first.Status.Should().Be(ReservationStatus.Pending);
+
+        var overlap = () => grain.CreateReservationAsync(new CreateReservationRequest
+        {
+            AreaName = "common room",
+            StartUtc = start.AddHours(1),
+            EndUtc = end.AddHours(1),
+            Purpose = "Meeting"
+        }, "petar@test.local", "Petar", "2", autoApprove: false);
+        await overlap.Should().ThrowAsync<InvalidOperationException>();
+
+        var strangerCancel = () => grain.CancelReservationAsync(first.Id, "petar@test.local", canManage: false);
+        await strangerCancel.Should().ThrowAsync<InvalidOperationException>();
+
+        var declined = await grain.DecideReservationAsync(first.Id, approve: false, "Maintenance scheduled", "Marija");
+        declined.Status.Should().Be(ReservationStatus.Declined);
+
+        var rebooked = await grain.CreateReservationAsync(new CreateReservationRequest
+        {
+            AreaName = "Common room",
+            StartUtc = start.AddHours(1),
+            EndUtc = end.AddHours(1),
+            Purpose = "Meeting"
+        }, "marija@test.local", "Marija", null, autoApprove: true);
+        rebooked.Status.Should().Be(ReservationStatus.Approved);
+    }
+
+    [Fact]
     public async Task FeeStructure_Validation()
     {
         var grain = GetBuildingGrain();
