@@ -186,6 +186,25 @@ All under `/api/buildings/{id}`; changes need a management role.
 
 - **Details**: `GET info`, `PUT /api/buildings/{id}` (renaming also updates
   the building list). Blazor: **Edit details** on the building page.
+- **Residential community registration (UC-011)**: `GET/PUT registration`
+  tracks the legal name (auto-generated `"SZ {Street} {Number}"`), manager ID,
+  first assembly date, 15-day statutory filing deadline countdown, submission
+  and registration dates, MB, PIB, bank account, and rejection reasons.
+  `GET registration/pdf` generates the formal registration application PDF.
+- **Professional manager credentials (UC-014)**: `GET/PUT /api/auth/credentials`
+  (manager accounts, Blazor `/account/credentials`) tracks the 10-year manager
+  license and professional liability insurance (validating ≥ 10,000 EUR coverage,
+  ≥ 3-year duration, and annual proof submission), with 90/60/30-day expiry
+  reminders from the scheduler.
+- **Service providers (UC-024)**: `GET/POST/PUT/DELETE providers` (managers,
+  Blazor `/providers`) tracks contractors, multi-category services, 1–5 star
+  rating, Preferred/Avoid flags, insurance expiry, and automatic work-order
+  job count and spend; integrated as quick-pick dropdowns in Work Orders and
+  Finance expenses.
+- **Common area reservations (UC-027)**: `GET/POST reservations`,
+  `POST reservations/{id}/approve|decline`, `DELETE reservations/{id}` (Blazor
+  `/reservations`) provides shared facility booking with overlap conflict
+  detection, manager approval/decline notifications, and resident cancellation.
 - **Units**: `POST units` adds or updates the unit with that number
   (case-insensitively unique, id preserved); total ownership shares across a
   building cannot exceed 100%, and `DELETE units/{number}` is refused while
@@ -274,7 +293,10 @@ oldest read ones first). Members and managers are notified on announcements,
 new work orders, work-order status changes and emergency escalations, assembly
 scheduling/notices/completion/reminders, legal deadlines, overdue keys, and
 payment reminders. Endpoints: `GET /api/notifications?limit=`,
-`GET unread-count`, `PUT {id}/read`, `PUT read-all`.
+`GET unread-count`, `PUT {id}/read`, `PUT read-all`,
+`GET/PUT /api/notifications/preferences` (UC-033: per-category mutes, email
+delivery toggle, and quiet hours; emergencies and overdue alerts always
+override mutes and quiet hours).
 
 Email and SMS go through `IEmailSender`/`ISmsSender`. Configure Azure
 Communication Services to send for real: `Email:ConnectionString` +
@@ -283,8 +305,7 @@ Communication Services to send for real: `Email:ConnectionString` +
 log to the console in Development and are dropped with a warning in other
 environments. Set `Notifications:SendEmails=true` to also forward in-app
 notifications to recipients' email addresses via `INotificationEmailSender`
-(disabled by default). Delivery preferences and quiet hours are not implemented
-yet.
+(disabled by default; respects each user's email toggle and quiet hours).
 
 ### Background jobs
 
@@ -304,6 +325,8 @@ stage-tracked checks so alerts fire promptly without waiting for the next day:
   (UC-002), tracked per checkout;
 - reminds managers of open legal deadlines at 7, 3, and 1 days before due and
   when overdue (UC-012), tracked per deadline;
+- alerts managers at 90, 60, and 30 days before their manager license or
+  professional liability insurance expires, and when expired (UC-014);
 - sends monthly payment reminders once per building on or after the 16th of the
   month for units with unpaid balances (UC-008).
 
@@ -359,6 +382,12 @@ Full-text content indexing and shareable public links are not implemented yet.
 - `POST fee-structure`: name, amount per m², fixed amount, optional
   `effectiveFrom` date (today or later; omitted = now). `GET fee-structures`
   lists them (scheduled, in force, replaced).
+- **Semi-annual reports (UC-021 / UC-023)**: `GET /api/buildings/{id}/reports/semi-annual?year=&half=`
+  (managers and owners) aggregates period finances, expenses by category, work
+  orders and 48-hour emergency compliance, assemblies held, and legal deadlines.
+  `POST .../reports/semi-annual/pdf` (managers, Blazor `/reports`) generates a
+  formatted QuestPDF report with commentary and recommendations and can archive
+  it directly to **Documents → Financial reports**.
 
 ## Running in production (Azure)
 

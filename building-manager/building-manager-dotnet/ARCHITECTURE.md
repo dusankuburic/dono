@@ -13,7 +13,8 @@ This document describes the architecture as implemented in `building-manager-dot
 │                          BLAZOR WEBASSEMBLY                             │
 │            src/BuildingManager.Blazor (MudBlazor 6.11 SPA)              │
 │   Dashboard · Buildings · Residents · Keys · Work Orders · Finance      │
-│   Deadlines · Assemblies · Announcements · Documents · Notifications    │
+│   Reports · Deadlines · Providers · Assemblies · Announcements ·        │
+│   Common Areas · Documents · Notifications · Credentials                │
 └────────────────────────────────────┬────────────────────────────────────┘
                                      │ HTTPS / REST + Bearer JWT
                                      ▼
@@ -22,10 +23,11 @@ This document describes the architecture as implemented in `building-manager-dot
 │                       src/BuildingManager.Api                           │
 │                                                                         │
 │   Controllers: Auth · Buildings · Assemblies · Deadlines ·              │
-│                Documents · Notifications                                │
+│                Documents · Notifications · Reports                      │
 │   Authorization: JWT + Session Grain (fail-closed) ·                    │
 │                  BuildingAccess · ManageOnly · ManagerRole              │
-│   Reports: QuestPDF (assembly notice/minutes, fee status) ·             │
+│   Reports: QuestPDF (assembly notice/minutes, fee status, SZ            │
+│            registration application, semi-annual report) ·              │
 │            ClosedXML (fee status Excel)                                 │
 │   Outbound: ACS Email / SMS (dev-logging in Development, unconfigured   │
 │             no-op otherwise) · opt-in NotificationEmailSender           │
