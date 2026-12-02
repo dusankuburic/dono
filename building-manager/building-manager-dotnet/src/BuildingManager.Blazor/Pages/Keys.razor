@@ -1,6 +1,8 @@
 @page "/keys"
+@attribute [Authorize]
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject ISnackbar Snackbar
 
 <PageTitle>Keys</PageTitle>
@@ -18,7 +20,14 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
     </MudAlert>
 }
 else if (_loadError is not null)
@@ -294,7 +303,7 @@ else
             }
         </RowTemplate>
         <NoRecordsContent>
-            <MudTd Colspan="7" Class="pa-4" Align="Align.Center">
+            <MudTd Colspan="@(_canManage ? 7 : 6)" Class="pa-4" Style="text-align: center;">
                 @(_keys.Count == 0 ? "No keys registered." : "No keys in this list.")
             </MudTd>
         </NoRecordsContent>
@@ -313,6 +322,7 @@ else
     private bool _noBuildings;
     private string? _loadError;
     private bool _canManage;
+    private bool _canCreateBuildings;
     private bool _busy;
 
     private KeyFilter _filter = KeyFilter.All;
@@ -348,9 +358,6 @@ else
     private string? _notes;
     private KeyStatus _status = KeyStatus.Available;
 
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
-
     private int OverdueCount => _keys.Count(IsOverdue);
 
     private static bool IsOverdue(KeyInfo key) =>
@@ -380,13 +387,9 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
-
         try
         {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
             _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
             if (_buildingId is null)
             {
@@ -394,6 +397,7 @@ else
                 return;
             }
 
+            _canManage = await Access.CanManageAsync(_buildingId);
             await LoadKeys();
             if (_canManage)
             {
@@ -432,6 +436,19 @@ else
 
     private async Task Open(Panel panel, KeyInfo key)
     {
+        if (panel == Panel.History)
+        {
+            try
+            {
+                _history = await BuildingService.GetKeyHistoryAsync(_buildingId!, key.Id);
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add(ex.Message, Severity.Error);
+                return;
+            }
+        }
+
         _selected = key;
         _formError = null;
         _notes = null;
@@ -453,17 +470,6 @@ else
             case Panel.Status:
                 _status = key.Status;
                 _notes = key.StatusNote;
-                break;
-            case Panel.History:
-                try
-                {
-                    _history = await BuildingService.GetKeyHistoryAsync(_buildingId!, key.Id);
-                }
-                catch (Exception ex)
-                {
-                    Snackbar.Add(ex.Message, Severity.Error);
-                    return;
-                }
                 break;
         }
 

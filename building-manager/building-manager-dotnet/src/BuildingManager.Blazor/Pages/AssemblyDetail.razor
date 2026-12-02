@@ -1,6 +1,8 @@
 @page "/buildings/{BuildingId}/assemblies/{AssemblyId:guid}"
+@attribute [Authorize]
 @inject IAssemblyService AssemblyService
 @inject IBuildingService BuildingService
+@inject IBuildingAccessService Access
 @inject IReportService ReportService
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
@@ -38,12 +40,20 @@ else
             Repeats the <MudLink Href="@AssemblyUrl(previousId)">first session</MudLink>, which did not reach quorum.
         </MudText>
     }
-    @if (_a.Status == AssemblyStatus.Completed)
-    {
-        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Description" Href="@($"{AssemblyUrl(_a.Id)}/minutes")" Class="mt-2">
-            Minutes
-        </MudButton>
-    }
+    <MudStack Row="true" Spacing="2" Class="mt-2">
+        @if (_a.Status == AssemblyStatus.Completed)
+        {
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Description" Href="@($"{AssemblyUrl(_a.Id)}/minutes")">
+                Minutes
+            </MudButton>
+        }
+        @if (_a.Status != AssemblyStatus.Cancelled)
+        {
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Disabled="@_busy" OnClick="DownloadNoticePdf">
+                Notice PDF
+            </MudButton>
+        }
+    </MudStack>
 
     @if (_error is not null)
     {
@@ -63,9 +73,6 @@ else
                 <MudCheckBox T="bool" @bind-Checked="_postedWithNotice" Label="The notice is also posted in the building" />
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_busy" OnClick="@(() => Run(() => AssemblyService.MarkNoticeSentAsync(BuildingId, AssemblyId, _postedWithNotice), "Notice recorded"))">
                     Record notice sent
-                </MudButton>
-                <MudButton Variant="Variant.Outlined" Class="ml-2" StartIcon="@Icons.Material.Filled.Download" Disabled="@_busy" OnClick="DownloadNoticePdf">
-                    Notice PDF (for posting)
                 </MudButton>
             }
             else
@@ -143,8 +150,8 @@ else
                                 }
                             </MudSelect>
                         </MudTd>
-                        <MudTd><MudTextField @bind-Value="context.AttendeeName" Disabled="@(context.Type == 0)" /></MudTd>
-                        <MudTd><MudTextField @bind-Value="context.ProxyHolder" Disabled="@(context.Type != (int)AttendanceType.Proxy)" /></MudTd>
+                        <MudTd><MudTextField @bind-Value="context.AttendeeName" Immediate="true" Disabled="@(context.Type == 0)" /></MudTd>
+                        <MudTd><MudTextField @bind-Value="context.ProxyHolder" Immediate="true" Disabled="@(context.Type != (int)AttendanceType.Proxy)" /></MudTd>
                         <MudTd>
                             <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(_busy || !context.IsDirty)" OnClick="@(() => SaveAttendance(context))">Save</MudButton>
                         </MudTd>
@@ -169,7 +176,7 @@ else
                         <MudTd>@context.ProxyHolderName</MudTd>
                     </RowTemplate>
                     <NoRecordsContent>
-                        <MudTd Colspan="5" Class="pa-4" Align="Align.Center">Nobody attended.</MudTd>
+                        <MudTd Colspan="5" Class="pa-4" Style="text-align: center;">Nobody attended.</MudTd>
                     </NoRecordsContent>
                 </MudTable>
             }
@@ -264,7 +271,7 @@ else
         {
             <MudGrid>
                 <MudItem xs="12" md="6">
-                    <MudTextField @bind-Value="_newItemTitle" Label="New agenda item" />
+                    <MudTextField @bind-Value="_newItemTitle" Label="New agenda item" Immediate="true" />
                 </MudItem>
                 <MudItem xs="7" md="3">
                     <MudSelect T="VotingType" @bind-Value="_newItemVotingType" Label="Decision needs" Disabled="@(!_newItemRequiresVote)">
@@ -287,7 +294,7 @@ else
     {
         <MudPaper Class="pa-4 mt-4" Elevation="2">
             <MudText Typo="Typo.h6" Class="mb-2">Notes for the minutes</MudText>
-            <MudTextField @bind-Value="_notes" Lines="4" Variant="Variant.Outlined" Placeholder="Discussion, remarks, decisions in words..." />
+            <MudTextField @bind-Value="_notes" Lines="4" Variant="Variant.Outlined" Immediate="true" Placeholder="Discussion, remarks, decisions in words..." />
             <MudButton Variant="Variant.Outlined" Class="mt-2" Disabled="@(_busy || _notes == _a.Notes)"
                        OnClick="@(() => Run(() => AssemblyService.SetNotesAsync(BuildingId, AssemblyId, _notes), "Notes saved"))">
                 Save notes
@@ -312,7 +319,7 @@ else
             <MudGrid>
                 <MudItem xs="12" sm="4"><MudDatePicker @bind-Date="_repeatDate" Label="Date" MinDate="DateTime.Today" DateFormat="yyyy-MM-dd" /></MudItem>
                 <MudItem xs="12" sm="2"><MudTimePicker @bind-Time="_repeatTime" Label="Time" AmPm="false" /></MudItem>
-                <MudItem xs="12" sm="6"><MudTextField @bind-Value="_repeatLocation" Label="Location" /></MudItem>
+                <MudItem xs="12" sm="6"><MudTextField @bind-Value="_repeatLocation" Label="Location" Immediate="true" /></MudItem>
             </MudGrid>
             @if (RepeatTime is { } repeatAt && repeatAt > DateTime.Now && repeatAt - DateTime.Now < TimeSpan.FromDays(3))
             {
@@ -340,9 +347,6 @@ else
     [Parameter] public string BuildingId { get; set; } = string.Empty;
     [Parameter] public Guid AssemblyId { get; set; }
 
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
-
     private AssemblyDetails? _a;
     private string? _loadError;
     private string? _error;
@@ -369,13 +373,15 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
+        _loadError = null;
+        _error = null;
+        _repeatLocation = null;
+        _a = null;
+        _attendanceRows = new();
 
         try
         {
+            _canManage = await Access.CanManageAsync(BuildingId);
             Show(await AssemblyService.GetAssemblyAsync(BuildingId, AssemblyId));
         }
         catch (Exception ex)
@@ -388,7 +394,6 @@ else
         {
             try
             {
-
                 var residents = await BuildingService.GetResidentsAsync(BuildingId);
                 _ownerNames = residents
                     .Where(r => r.UnitNumber is not null && r.Role is ResidentRole.Owner or ResidentRole.CoOwner)
@@ -403,15 +408,22 @@ else
         }
     }
 
-    private void Show(AssemblyDetails assembly)
+    private void Show(AssemblyDetails assembly, string? keepEditsExcept = null)
     {
         _a = assembly;
         _notes = assembly.Notes;
         _repeatLocation ??= assembly.Location;
 
         var attendance = assembly.Attendance.ToDictionary(a => a.UnitNumber);
+        var previousRows = _attendanceRows;
         _attendanceRows = assembly.EligibleUnits.Select(u =>
         {
+            if (keepEditsExcept is not null && u.UnitNumber != keepEditsExcept &&
+                previousRows.FirstOrDefault(r => r.Unit == u.UnitNumber && r.IsDirty) is { } edited)
+            {
+                return edited;
+            }
+
             attendance.TryGetValue(u.UnitNumber, out var recorded);
             _ownerNames.TryGetValue(u.UnitNumber, out var owner);
             return new AttendanceRow(u.UnitNumber, u.VotingShare, recorded, owner);
@@ -436,13 +448,13 @@ else
         }
     }
 
-    private async Task Run(Func<Task<AssemblyDetails>> action, string? successMessage)
+    private async Task Run(Func<Task<AssemblyDetails>> action, string? successMessage, string? keepEditsExcept = null)
     {
         _busy = true;
         _error = null;
         try
         {
-            Show(await action());
+            Show(await action(), keepEditsExcept);
             if (successMessage is not null)
             {
                 Snackbar.Add(successMessage, Severity.Success);
@@ -459,14 +471,14 @@ else
     }
 
     private Task SaveAttendance(AttendanceRow row) => row.Type == 0
-        ? Run(() => AssemblyService.RemoveAttendanceAsync(BuildingId, AssemblyId, row.Unit), $"Unit {row.Unit} marked absent")
+        ? Run(() => AssemblyService.RemoveAttendanceAsync(BuildingId, AssemblyId, row.Unit), $"Unit {row.Unit} marked absent", row.Unit)
         : Run(() => AssemblyService.RecordAttendanceAsync(BuildingId, AssemblyId, new AttendanceDraft
         {
             UnitNumber = row.Unit,
             Type = (AttendanceType)row.Type,
             AttendeeName = row.AttendeeName,
             ProxyHolderName = row.ProxyHolder
-        }), $"Attendance saved for unit {row.Unit}");
+        }), $"Attendance saved for unit {row.Unit}", row.Unit);
 
     private async Task AddItem()
     {

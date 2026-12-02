@@ -1,13 +1,19 @@
 @page "/assemblies/new"
+@attribute [Authorize]
 @inject IAssemblyService AssemblyService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject NavigationManager Navigation
 
 <PageTitle>New assembly</PageTitle>
 
 <MudText Typo="Typo.h4" Class="mb-4">New assembly</MudText>
 
-@if (!_canManage)
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error">@_error</MudAlert>
+}
+else if (!_canManage)
 {
     <MudAlert Severity="Severity.Info">Only building managers can schedule assemblies.</MudAlert>
 }
@@ -28,7 +34,7 @@ else
                 <MudTimePicker @bind-Time="_time" Label="Time" AmPm="false" />
             </MudItem>
             <MudItem xs="12" sm="6">
-                <MudTextField @bind-Value="_location" Label="Location" Placeholder="e.g. ground floor lobby" />
+                <MudTextField @bind-Value="_location" Label="Location" Immediate="true" Placeholder="e.g. ground floor lobby" />
             </MudItem>
         </MudGrid>
 
@@ -48,16 +54,25 @@ else
             <MudPaper Outlined="true" Class="pa-3 mb-3">
                 <MudGrid>
                     <MudItem xs="12" md="6">
-                        <MudTextField @bind-Value="row.Title" Label="@($"Item {number}")" Placeholder="e.g. Facade repair" />
+                        <MudTextField @bind-Value="row.Title" Label="@($"Item {number}")" Immediate="true" Placeholder="e.g. Facade repair" />
                     </MudItem>
-                    <MudItem xs="7" md="3">
-                        <MudSelect T="VotingType" @bind-Value="row.VotingType" Label="Decision needs" Disabled="@(!row.RequiresVote)">
+                    <MudItem xs="12" md="3">
+                        <MudSelect T="string" Value="row.Decision" ValueChanged="@(value => ApplyDecision(row, value))"
+                                   Label="Type of decision" Disabled="@(!row.RequiresVote)">
+                            @foreach (var (key, label) in AssemblyLabels.Decisions)
+                            {
+                                <MudSelectItem Value="@key">@label</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="8" md="2">
+                        <MudSelect T="VotingType" @bind-Value="row.VotingType" Label="Needs" Disabled="@(!row.RequiresVote)">
                             <MudSelectItem Value="VotingType.Simple">Simple majority</MudSelectItem>
                             <MudSelectItem Value="VotingType.TwoThirds">Two-thirds majority</MudSelectItem>
                             <MudSelectItem Value="VotingType.Unanimous">Unanimous</MudSelectItem>
                         </MudSelect>
                     </MudItem>
-                    <MudItem xs="5" md="3">
+                    <MudItem xs="4" md="1">
                         <MudStack Row="true" AlignItems="AlignItems.Center">
                             <MudSwitch T="bool" @bind-Checked="row.RequiresVote" Label="Vote" Color="Color.Primary" />
                             <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" Title="Remove item"
@@ -65,7 +80,7 @@ else
                         </MudStack>
                     </MudItem>
                     <MudItem xs="12">
-                        <MudTextField @bind-Value="row.Description" Label="Description (optional)" Lines="2" />
+                        <MudTextField @bind-Value="row.Description" Label="Description (optional)" Lines="2" Immediate="true" />
                     </MudItem>
                 </MudGrid>
             </MudPaper>
@@ -74,9 +89,9 @@ else
             Add agenda item
         </MudButton>
 
-        @if (_error is not null)
+        @if (_formError is not null)
         {
-            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-4">@_error</MudAlert>
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-4">@_formError</MudAlert>
         }
 
         <MudStack Row="true" Spacing="2" Class="mt-4">
@@ -97,43 +112,52 @@ else
     private bool _allowShortNotice;
     private List<AgendaRow> _agenda = new() { new AgendaRow() };
     private string? _error;
+    private string? _formError;
     private bool _busy;
-
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
 
     private DateTime? MeetingTime => _date is { } date && _time is { } time ? date.Date + time : null;
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
+        try
         {
-            _canManage = UserRoles.CanManage((await AuthState).User);
+            _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            _canManage = _buildingId is not null && await Access.CanManageAsync(_buildingId);
         }
-        _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private static void ApplyDecision(AgendaRow row, string decision)
+    {
+        row.Decision = decision;
+        row.VotingType = AssemblyLabels.VotingFor(decision);
+        row.RequiresVote = true;
     }
 
     private async Task Submit()
     {
-        _error = null;
+        _formError = null;
         if (MeetingTime is not { } meeting)
         {
-            _error = "Choose the date and time of the meeting.";
+            _formError = "Choose the date and time of the meeting.";
             return;
         }
         if (meeting <= DateTime.Now)
         {
-            _error = "The meeting must be in the future.";
+            _formError = "The meeting must be in the future.";
             return;
         }
         if (string.IsNullOrWhiteSpace(_location))
         {
-            _error = "Enter where the meeting takes place.";
+            _formError = "Enter where the meeting takes place.";
             return;
         }
         if (_agenda.Any(r => string.IsNullOrWhiteSpace(r.Title)))
         {
-            _error = "Every agenda item needs a title.";
+            _formError = "Every agenda item needs a title.";
             return;
         }
 
@@ -157,7 +181,7 @@ else
         }
         catch (Exception ex)
         {
-            _error = ex.Message;
+            _formError = ex.Message;
         }
         finally
         {
@@ -169,6 +193,7 @@ else
     {
         public string Title { get; set; } = string.Empty;
         public string? Description { get; set; }
+        public string Decision { get; set; } = AssemblyLabels.RegularDecision;
         public VotingType VotingType { get; set; } = VotingType.Simple;
         public bool RequiresVote { get; set; } = true;
     }

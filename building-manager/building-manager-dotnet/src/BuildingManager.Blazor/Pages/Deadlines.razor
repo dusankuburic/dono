@@ -1,6 +1,8 @@
 @page "/deadlines"
+@attribute [Authorize]
 @inject IDeadlineService DeadlineService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 
@@ -19,7 +21,7 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        @if (_canManage)
+        @if (_canCreateBuildings)
         {
             <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
         }
@@ -150,6 +152,7 @@ else
     private string? _buildingId;
     private bool _noBuildings;
     private bool _canManage;
+    private bool _canCreateBuildings;
     private List<DeadlineInfo> _open = new();
     private List<DeadlineInfo> _completed = new();
     private bool _loading = true;
@@ -163,9 +166,6 @@ else
     private string? _description;
     private DateTime? _dueDate = DateTime.Today.AddDays(7);
     private string? _formError;
-
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
 
     private List<DeadlineInfo> Overdue => _open.Where(d => d.DueAtUtc <= DateTime.UtcNow).ToList();
 
@@ -193,11 +193,7 @@ else
     {
         try
         {
-            if (AuthState is not null)
-            {
-                _canManage = UserRoles.CanManage((await AuthState).User);
-            }
-
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
             _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
             if (_buildingId is null)
             {
@@ -205,6 +201,7 @@ else
                 return;
             }
 
+            _canManage = await Access.CanManageAsync(_buildingId);
             if (_canManage)
             {
                 await Reload();

@@ -28,13 +28,15 @@ public class DocumentsController : ControllerBase
 
     private readonly IGrainFactory _grainFactory;
     private readonly IBuildingDocumentStorage _storage;
+    private readonly IBuildingAccess _access;
     private readonly ILogger<DocumentsController> _logger;
 
     public DocumentsController(IGrainFactory grainFactory, IBuildingDocumentStorage storage,
-        ILogger<DocumentsController> logger)
+        IBuildingAccess access, ILogger<DocumentsController> logger)
     {
         _grainFactory = grainFactory;
         _storage = storage;
+        _access = access;
         _logger = logger;
     }
 
@@ -42,8 +44,11 @@ public class DocumentsController : ControllerBase
     public async Task<ActionResult<IEnumerable<DocumentInfo>>> GetDocuments(string buildingId)
     {
         var documents = await Grain(buildingId).GetDocumentsAsync();
-        if (AuthPolicies.IsManager(User))
+        if (await _access.CanManageAsync(buildingId))
             return Ok(documents);
+
+        if (!await _access.IsOwnerAsync(buildingId))
+            return Ok(Array.Empty<DocumentInfo>());
 
         return Ok(documents.Where(d => d.AccessLevel == DocumentAccessLevel.AllOwners));
     }
@@ -111,8 +116,10 @@ public class DocumentsController : ControllerBase
     public async Task<IActionResult> Download(string buildingId, Guid documentId)
     {
         var document = await Grain(buildingId).GetDocumentAsync(documentId);
-        if (!AuthPolicies.IsManager(User) && document.AccessLevel != DocumentAccessLevel.AllOwners)
-            return Forbid();
+        var allowed = await _access.CanManageAsync(buildingId)
+                      || (document.AccessLevel == DocumentAccessLevel.AllOwners && await _access.IsOwnerAsync(buildingId));
+        if (!allowed)
+            return Forbid("This document is shared with the building's owners only.");
 
         var content = await _storage.OpenReadAsync(buildingId, documentId);
         return File(content, document.ContentType, document.FileName);

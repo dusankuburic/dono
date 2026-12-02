@@ -155,15 +155,11 @@ builder.Services
             }
         };
     });
-builder.Services.AddAuthorization(options =>
-{
-    options.AddPolicy(AuthPolicies.ManageOnly, policy => policy.RequireRole(AuthPolicies.ManageRoles));
-
-    options.AddPolicy(AuthPolicies.BuildingAccess, policy => policy
-        .RequireAuthenticatedUser()
-        .AddRequirements(new BuildingAccessRequirement()));
-});
+builder.Services.AddAuthorization(AuthPolicies.AddPolicies);
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IAuthorizationHandler, BuildingAccessHandler>();
+builder.Services.AddScoped<IAuthorizationHandler, ManageBuildingHandler>();
+builder.Services.AddScoped<IBuildingAccess, BuildingAccessService>();
 
 var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
 builder.Services.AddCors(options =>

@@ -3,6 +3,7 @@
 @code {
     protected override void OnInitialized()
     {
-        Navigation.NavigateTo("login");
+        var returnUrl = "/" + Navigation.ToBaseRelativePath(Navigation.Uri).TrimStart('/');
+        Navigation.NavigateTo($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}");
     }
 }

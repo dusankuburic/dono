@@ -1,6 +1,8 @@
 @page "/documents"
+@attribute [Authorize]
 @inject IDocumentService DocumentService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject IDialogService DialogService
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
@@ -18,7 +20,7 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        @if (_canManage)
+        @if (_canCreateBuildings)
         {
             <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
         }
@@ -170,6 +172,7 @@ else
     private string? _buildingId;
     private bool _noBuildings;
     private bool _canManage;
+    private bool _canCreateBuildings;
     private List<DocumentInfo>? _documents;
     private string? _error;
     private bool _busy;
@@ -182,9 +185,6 @@ else
     private DocumentAccessLevel _access = DocumentAccessLevel.ManagersOnly;
     private string? _description;
     private string? _formError;
-
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
 
     private List<DocumentInfo> FilteredDocuments
     {
@@ -208,13 +208,9 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
-
         try
         {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
             _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
             if (_buildingId is null)
             {
@@ -222,6 +218,7 @@ else
                 return;
             }
 
+            _canManage = await Access.CanManageAsync(_buildingId);
             await Reload();
         }
         catch (Exception ex)

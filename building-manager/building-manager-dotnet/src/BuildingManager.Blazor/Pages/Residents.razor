@@ -1,6 +1,8 @@
 @page "/residents"
+@attribute [Authorize]
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 
@@ -19,7 +21,14 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
     </MudAlert>
 }
 else if (_loadError is not null)
@@ -35,7 +44,7 @@ else
             @if (_units.Count == 0)
             {
                 <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
-                    This building has no units yet. <MudLink Href="@($"/buildings/{_buildingId}")">Add units</MudLink> to register residents at them.
+                    This building has no units yet. <MudLink Href="@($"/buildings/{Uri.EscapeDataString(_buildingId!)}")">Add units</MudLink> to register residents at them.
                 </MudAlert>
             }
             <MudGrid>
@@ -150,7 +159,7 @@ else
             }
         </RowTemplate>
         <NoRecordsContent>
-            <MudTd Colspan="6" Class="pa-4" Align="Align.Center">
+            <MudTd Colspan="@(_canManage ? 6 : 5)" Class="pa-4" Style="text-align: center;">
                 @(_residents.Count == 0 ? "No active residents." : "Nobody matches the search.")
             </MudTd>
         </NoRecordsContent>
@@ -165,6 +174,7 @@ else
     private bool _noBuildings;
     private string? _loadError;
     private bool _canManage;
+    private bool _canCreateBuildings;
     private bool _busy;
 
     private string? _search;
@@ -172,9 +182,6 @@ else
 
     private ResidentForm? _form;
     private string? _formError;
-
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
 
     private sealed class ResidentForm
     {
@@ -209,13 +216,9 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
-
         try
         {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
             _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
             if (_buildingId is null)
             {
@@ -223,6 +226,7 @@ else
                 return;
             }
 
+            _canManage = await Access.CanManageAsync(_buildingId);
             await Load();
         }
         catch (Exception ex)

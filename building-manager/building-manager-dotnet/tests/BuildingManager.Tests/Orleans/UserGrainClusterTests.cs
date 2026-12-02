@@ -1,6 +1,11 @@
+using BuildingManager.Core.Enums;
+using BuildingManager.Orleans.Grains;
 using BuildingManager.Orleans.Interfaces;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Orleans;
+using Orleans.Storage;
+using Orleans.TestingHost;
 using Xunit;
 
 namespace BuildingManager.Tests.Orleans;
@@ -115,9 +120,9 @@ public class UserGrainClusterTests : IClassFixture<ClusterFixture>
 
         (await grain.HasBuildingAccessAsync("bldg-1")).Should().BeFalse();
 
-        await grain.GrantBuildingAccessAsync("bldg-1");
-        await grain.GrantBuildingAccessAsync("bldg-2");
-        await grain.GrantBuildingAccessAsync("bldg-1");
+        await grain.GrantBuildingAccessAsync("bldg-1", BuildingRole.Owner);
+        await grain.GrantBuildingAccessAsync("bldg-2", BuildingRole.Tenant);
+        await grain.GrantBuildingAccessAsync("bldg-1", BuildingRole.Owner);
 
         (await grain.HasBuildingAccessAsync("bldg-1")).Should().BeTrue();
         (await grain.GetAccessibleBuildingIdsAsync()).Should().BeEquivalentTo(new[] { "bldg-1", "bldg-2" });
@@ -129,11 +134,63 @@ public class UserGrainClusterTests : IClassFixture<ClusterFixture>
     }
 
     [Fact]
+    public async Task Building_Roles_Are_Stored_Per_Building_And_Follow_Regrants()
+    {
+        var grain = GetUserGrain();
+        await grain.RegisterAsync(RegisterRequest());
+
+        (await grain.GetBuildingRoleAsync("bldg-1")).Should().Be(BuildingRole.None);
+
+        await grain.GrantBuildingAccessAsync("bldg-1", BuildingRole.Manager);
+        await grain.GrantBuildingAccessAsync("bldg-2", BuildingRole.Tenant);
+
+        (await grain.GetBuildingRoleAsync("bldg-1")).Should().Be(BuildingRole.Manager);
+        (await grain.GetBuildingRoleAsync("bldg-2")).Should().Be(BuildingRole.Tenant);
+        (await grain.GetMembershipsAsync()).Should().BeEquivalentTo(new[]
+        {
+            new BuildingMembership { BuildingId = "bldg-1", Role = BuildingRole.Manager },
+            new BuildingMembership { BuildingId = "bldg-2", Role = BuildingRole.Tenant }
+        });
+
+        await grain.GrantBuildingAccessAsync("bldg-1", BuildingRole.Owner);
+        (await grain.GetBuildingRoleAsync("bldg-1")).Should().Be(BuildingRole.Owner, "a regrant replaces the role");
+
+        await grain.RevokeBuildingAccessAsync("bldg-1");
+        (await grain.GetBuildingRoleAsync("bldg-1")).Should().Be(BuildingRole.None);
+
+        var unknownRole = () => grain.GrantBuildingAccessAsync("bldg-3", BuildingRole.None);
+        await unknownRole.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task Memberships_Without_A_Stored_Role_Fall_Back_To_The_Account_Role()
+    {
+        var grain = GetUserGrain();
+        var legacy = new UserAccountState
+        {
+            UserId = Guid.NewGuid(),
+            Email = grain.GetPrimaryKeyString(),
+            DisplayName = "Legacy Manager",
+            Role = UserRole.Manager,
+            PasswordHash = "hash",
+            CreatedAt = DateTime.UtcNow,
+            AccessibleBuildingIds = new List<string> { "legacy-1" }
+        };
+        var storage = ((InProcessSiloHandle)_fixture.Cluster.Primary).SiloHost.Services
+            .GetRequiredKeyedService<IGrainStorage>("buildingStorage");
+        await storage.WriteStateAsync("user", grain.GetGrainId(), new GrainState<UserAccountState>(legacy));
+
+        (await grain.GetBuildingRoleAsync("legacy-1")).Should().Be(BuildingRole.Manager,
+            "memberships created before roles existed keep working for manager accounts");
+        (await grain.GetMembershipsAsync()).Should().ContainSingle(m => m.BuildingId == "legacy-1" && m.Role == BuildingRole.Manager);
+    }
+
+    [Fact]
     public async Task Grant_Access_To_Unregistered_Account_Throws()
     {
         var grain = GetUserGrain();
 
-        var act = () => grain.GrantBuildingAccessAsync("bldg-1");
+        var act = () => grain.GrantBuildingAccessAsync("bldg-1", BuildingRole.Owner);
 
         await act.Should().ThrowAsync<KeyNotFoundException>();
     }
@@ -158,9 +215,9 @@ public class UserGrainClusterTests : IClassFixture<ClusterFixture>
         await bob.RegisterAsync(RegisterRequest());
         var index = GrainFactory.GetGrain<IBuildingAccessGrain>(buildingId);
 
-        await alice.GrantBuildingAccessAsync(buildingId);
-        await bob.GrantBuildingAccessAsync(buildingId);
-        await alice.GrantBuildingAccessAsync(buildingId);
+        await alice.GrantBuildingAccessAsync(buildingId, BuildingRole.Manager);
+        await bob.GrantBuildingAccessAsync(buildingId, BuildingRole.Owner);
+        await alice.GrantBuildingAccessAsync(buildingId, BuildingRole.SubstituteManager);
 
         (await index.GetMemberEmailsAsync()).Should().BeEquivalentTo(
             alice.GetPrimaryKeyString(), bob.GetPrimaryKeyString());
@@ -175,7 +232,7 @@ public class UserGrainClusterTests : IClassFixture<ClusterFixture>
     {
         var buildingId = $"bldg-{Guid.NewGuid():N}";
 
-        var act = () => GetUserGrain().GrantBuildingAccessAsync(buildingId);
+        var act = () => GetUserGrain().GrantBuildingAccessAsync(buildingId, BuildingRole.Owner);
 
         await act.Should().ThrowAsync<KeyNotFoundException>();
         (await GrainFactory.GetGrain<IBuildingAccessGrain>(buildingId).GetMemberEmailsAsync()).Should().BeEmpty();

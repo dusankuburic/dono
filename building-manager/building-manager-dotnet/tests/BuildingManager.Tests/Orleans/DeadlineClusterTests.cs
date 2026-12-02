@@ -1,3 +1,4 @@
+using BuildingManager.Core.Enums;
 using BuildingManager.Orleans.Interfaces;
 using FluentAssertions;
 using Orleans;
@@ -100,7 +101,7 @@ public class DeadlineClusterTests : IClassFixture<ClusterFixture>
         {
             Email = managerEmail, DisplayName = managerEmail, Role = UserRole.Manager, Password = "S3curePass!"
         });
-        await user.GrantBuildingAccessAsync(buildingId);
+        await user.GrantBuildingAccessAsync(buildingId, BuildingRole.Manager);
 
         var soon = Deadline("Maintenance program", DateTime.UtcNow.AddDays(2), custom: false);
         var far = Deadline("Insurance renewal", DateTime.UtcNow.AddMonths(6));

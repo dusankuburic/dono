@@ -11,8 +11,6 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
     private const string SweepReminder = "sweep";
     private static readonly TimeSpan FirstSweepDelay = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan SweepPeriod = TimeSpan.FromMinutes(5);
-    private static readonly UserRole[] ManagerRoles =
-        { UserRole.Manager, UserRole.SubstituteManager, UserRole.Admin, UserRole.CompanyAdmin };
 
     private readonly IPersistentState<SchedulerState> _state;
     private readonly ILogger<SchedulerGrain> _logger;
@@ -245,8 +243,9 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
         {
             try
             {
-                var profile = await GrainFactory.GetGrain<IUserGrain>(email.Trim().ToLowerInvariant()).GetProfileAsync();
-                if (ManagerRoles.Contains(profile.Role))
+                var role = await GrainFactory.GetGrain<IUserGrain>(email.Trim().ToLowerInvariant())
+                    .GetBuildingRoleAsync(buildingId);
+                if (role is BuildingRole.Manager or BuildingRole.SubstituteManager)
                     managers.Add(email);
             }
             catch (KeyNotFoundException)

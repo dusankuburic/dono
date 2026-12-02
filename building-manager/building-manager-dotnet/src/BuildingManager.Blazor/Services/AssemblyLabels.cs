@@ -71,4 +71,23 @@ public static class AssemblyLabels
 
     public static string QuorumRule(SessionType type) =>
         type == SessionType.Repeated ? "one third of all votes" : "51% of all votes";
+
+    public const string RegularDecision = "regular";
+
+    public static readonly (string Key, string Label)[] Decisions =
+    {
+        (RegularDecision, "Regular decision"),
+        ("rules", "Adopt the owners' rules (Pravilnik)"),
+        ("manager", "Hire or dismiss a professional manager"),
+        ("loan", "Take a loan"),
+        ("disposal", "Dispose of common parts"),
+        ("criteria", "Set cost criteria for the professional manager")
+    };
+
+    public static VotingType VotingFor(string decision) => decision switch
+    {
+        "rules" => Core.Enums.VotingType.Unanimous,
+        "manager" or "loan" or "disposal" or "criteria" => Core.Enums.VotingType.TwoThirds,
+        _ => Core.Enums.VotingType.Simple
+    };
 }

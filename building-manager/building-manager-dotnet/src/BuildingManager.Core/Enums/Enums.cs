@@ -222,3 +222,12 @@ public enum NotificationType
     Document = 5,
     System = 6
 }
+
+public enum BuildingRole
+{
+    None = 0,
+    Manager = 1,
+    SubstituteManager = 2,
+    Owner = 3,
+    Tenant = 4
+}

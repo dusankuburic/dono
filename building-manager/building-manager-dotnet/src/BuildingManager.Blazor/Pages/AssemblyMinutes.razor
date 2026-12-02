@@ -1,4 +1,5 @@
 @page "/buildings/{BuildingId}/assemblies/{AssemblyId:guid}/minutes"
+@attribute [Authorize]
 @inject IAssemblyService AssemblyService
 @inject IBuildingService BuildingService
 @inject IReportService ReportService
@@ -140,6 +141,8 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
+        _error = null;
+        _a = null;
         try
         {
             _a = await AssemblyService.GetAssemblyAsync(BuildingId, AssemblyId);

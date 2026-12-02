@@ -1,6 +1,8 @@
 @page "/announcements"
+@attribute [Authorize]
 @inject IAnnouncementService AnnouncementService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 
@@ -19,7 +21,14 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
     </MudAlert>
 }
 else if (_error is not null && _feed is null)
@@ -38,7 +47,7 @@ else
             <MudText Typo="Typo.h6" Class="mb-2">New announcement</MudText>
             <MudGrid>
                 <MudItem xs="12" md="8">
-                    <MudTextField @bind-Value="_title" Label="Title" MaxLength="100" Counter="100" Immediate="true" />
+                    <MudTextField @bind-Value="_title" Label="Title" MaxLength="200" Counter="200" Immediate="true" />
                 </MudItem>
                 <MudItem xs="12" md="4">
                     <MudSelect T="AnnouncementType" @bind-Value="_type" Label="Type">
@@ -49,7 +58,7 @@ else
                     </MudSelect>
                 </MudItem>
                 <MudItem xs="12">
-                    <MudTextField @bind-Value="_content" Label="Message" Lines="5" MaxLength="1000" Counter="1000" Immediate="true" Variant="Variant.Outlined" />
+                    <MudTextField @bind-Value="_content" Label="Message" Lines="5" MaxLength="5000" Counter="5000" Immediate="true" Variant="Variant.Outlined" />
                 </MudItem>
                 <MudItem xs="12" md="4">
                     <MudSwitch T="bool" @bind-Checked="_scheduled" Label="Publish later" Color="Color.Primary" />
@@ -83,7 +92,7 @@ else
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_busy" OnClick="Publish">
                     @(_scheduled ? "Schedule" : "Publish now")
                 </MudButton>
-                <MudButton Variant="Variant.Outlined" Disabled="@_busy" OnClick="@(() => { _composing = false; _formError = null; })">Cancel</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@_busy" OnClick="ResetComposer">Cancel</MudButton>
             </MudStack>
         </MudPaper>
     }
@@ -110,6 +119,7 @@ else
     private string? _buildingId;
     private bool _noBuildings;
     private bool _canManage;
+    private bool _canCreateBuildings;
     private List<AnnouncementInfo>? _feed;
     private List<AnnouncementInfo> _history = new();
     private string? _error;
@@ -126,24 +136,25 @@ else
     private bool _pinned;
     private string? _formError;
 
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
-
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
+        try
         {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
+            _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            if (_buildingId is null)
+            {
+                _noBuildings = true;
+                return;
+            }
 
-        _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
-        if (_buildingId is null)
+            _canManage = await Access.CanManageAsync(_buildingId);
+            await Reload();
+        }
+        catch (Exception ex)
         {
-            _noBuildings = true;
-            return;
+            _error = ex.Message;
         }
-
-        await Reload();
     }
 
     private async Task Reload()
@@ -191,11 +202,7 @@ else
         {
             await AnnouncementService.CreateAsync(_buildingId!, _title.Trim(), _content.Trim(), _type, publishAt, expiresAt, _pinned);
             Snackbar.Add(_scheduled ? "Announcement scheduled" : "Announcement published", Severity.Success);
-            _composing = false;
-            _title = _content = string.Empty;
-            _type = AnnouncementType.General;
-            _scheduled = _pinned = false;
-            _showUntil = null;
+            ResetComposer();
             await Reload();
         }
         catch (Exception ex)
@@ -206,6 +213,18 @@ else
         {
             _busy = false;
         }
+    }
+
+    private void ResetComposer()
+    {
+        _composing = false;
+        _title = _content = string.Empty;
+        _type = AnnouncementType.General;
+        _scheduled = _pinned = false;
+        _publishDate = DateTime.Today.AddDays(1);
+        _publishTime = new TimeSpan(9, 0, 0);
+        _showUntil = null;
+        _formError = null;
     }
 
     private async Task TogglePin(AnnouncementInfo announcement)
@@ -329,7 +348,7 @@ else
                 </MudTd>
             </RowTemplate>
             <NoRecordsContent>
-                <MudTd Colspan="6" Class="pa-4" Align="Align.Center">Nothing published yet.</MudTd>
+                <MudTd Colspan="6" Class="pa-4" Style="text-align: center;">Nothing published yet.</MudTd>
             </NoRecordsContent>
         </MudTable>
         <MudText Typo="Typo.caption" Class="mt-2">Announcements are kept for 12 months (pinned ones longer).</MudText>

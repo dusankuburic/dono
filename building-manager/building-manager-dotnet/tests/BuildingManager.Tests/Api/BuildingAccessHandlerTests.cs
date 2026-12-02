@@ -1,4 +1,5 @@
 using BuildingManager.Api.Authorization;
+using BuildingManager.Core.Enums;
 using BuildingManager.Orleans.Interfaces;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authorization;
@@ -64,7 +65,7 @@ public class BuildingAccessHandlerTests : IClassFixture<Orleans.ClusterFixture>
     {
         var email = $"access-{Guid.NewGuid():N}@example.com";
         var user = await RegisteredUser(email);
-        await user.GrantBuildingAccessAsync("bldg-1");
+        await user.GrantBuildingAccessAsync("bldg-1", BuildingRole.Owner);
 
         var result = await Evaluate(
             Principal(("email", email), ("role", "Owner")),
@@ -113,7 +114,7 @@ public class BuildingAccessHandlerTests : IClassFixture<Orleans.ClusterFixture>
     {
         var email = $"revoke-{Guid.NewGuid():N}@example.com";
         var user = await RegisteredUser(email);
-        await user.GrantBuildingAccessAsync("bldg-1");
+        await user.GrantBuildingAccessAsync("bldg-1", BuildingRole.Manager);
         await user.RevokeBuildingAccessAsync("bldg-1");
 
         var result = await Evaluate(
@@ -121,6 +122,60 @@ public class BuildingAccessHandlerTests : IClassFixture<Orleans.ClusterFixture>
             HttpContextWithBuilding("bldg-1"));
 
         result.Should().BeFalse();
+    }
+
+    private async Task<bool> EvaluateManage(ClaimsPrincipal user, HttpContext resource)
+    {
+        var handler = new ManageBuildingHandler(GrainFactory);
+        var requirement = new ManageBuildingRequirement();
+        var context = new AuthorizationHandlerContext(new[] { requirement }, user, resource);
+        await handler.HandleAsync(context);
+        return context.HasSucceeded;
+    }
+
+    [Fact]
+    public async Task Manager_Rights_Come_From_The_Building_Membership_Not_The_Account_Role()
+    {
+        var email = $"roles-{Guid.NewGuid():N}@example.com";
+        var user = await RegisteredUser(email);
+        await user.GrantBuildingAccessAsync("bldg-1", BuildingRole.Owner);
+        await user.GrantBuildingAccessAsync("bldg-2", BuildingRole.Manager);
+
+        (await EvaluateManage(
+            Principal(("email", email), ("role", "Manager")),
+            HttpContextWithBuilding("bldg-1"))).Should().BeFalse("an owner membership never grants manager rights");
+        (await EvaluateManage(
+            Principal(("email", email), ("role", "Owner")),
+            HttpContextWithBuilding("bldg-2"))).Should().BeTrue("a manager membership does, whatever the account role");
+        (await EvaluateManage(
+            Principal(("email", email), ("role", "Manager")),
+            HttpContextWithBuilding("bldg-3"))).Should().BeFalse("no membership, no rights");
+    }
+
+    [Fact]
+    public async Task Substitute_Managers_Can_Manage_And_Managers_Cannot_Manage_Without_A_Route()
+    {
+        var email = $"sub-{Guid.NewGuid():N}@example.com";
+        var user = await RegisteredUser(email);
+        await user.GrantBuildingAccessAsync("bldg-1", BuildingRole.SubstituteManager);
+
+        (await EvaluateManage(
+            Principal(("email", email), ("role", "Owner")),
+            HttpContextWithBuilding("bldg-1"))).Should().BeTrue();
+        (await EvaluateManage(
+            Principal(("email", email), ("role", "Manager")),
+            HttpContextWithBuilding(null))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Admins_Manage_Any_Building()
+    {
+        (await EvaluateManage(
+            Principal(("email", "boss@example.com"), ("role", "CompanyAdmin")),
+            HttpContextWithBuilding("any-building"))).Should().BeTrue();
+        (await EvaluateManage(
+            Principal(("email", "root@example.com"), ("role", "Admin")),
+            HttpContextWithBuilding("any-building"))).Should().BeTrue();
     }
 
     [Fact]

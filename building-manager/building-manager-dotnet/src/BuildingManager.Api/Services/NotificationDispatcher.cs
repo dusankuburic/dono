@@ -6,10 +6,13 @@ namespace BuildingManager.Api.Services;
 
 public interface INotificationDispatcher
 {
-        Task NotifyBuildingMembersAsync(string buildingId, NotificationType type,
+    Task NotifyBuildingMembersAsync(string buildingId, NotificationType type,
         string title, string? body, string? link, string? actorEmail);
 
-        Task NotifyEmailAsync(string email, NotificationType type,
+    Task NotifyBuildingManagersAsync(string buildingId, NotificationType type,
+        string title, string? body, string? link, string? actorEmail);
+
+    Task NotifyEmailAsync(string email, NotificationType type,
         string title, string? body, string? link, string buildingId = "", string? actorEmail = null);
 }
 
@@ -25,10 +28,23 @@ public class NotificationDispatcher : INotificationDispatcher
     public async Task NotifyBuildingMembersAsync(string buildingId, NotificationType type,
         string title, string? body, string? link, string? actorEmail)
     {
-        var emails = await _grainFactory.GetGrain<IBuildingAccessGrain>(buildingId).GetMemberEmailsAsync();
-        foreach (var email in emails)
+        foreach (var email in await _grainFactory.GetGrain<IBuildingAccessGrain>(buildingId).GetMemberEmailsAsync())
         {
             await AddAsync(email, buildingId, type, title, body, link, actorEmail);
+        }
+    }
+
+    public async Task NotifyBuildingManagersAsync(string buildingId, NotificationType type,
+        string title, string? body, string? link, string? actorEmail)
+    {
+        foreach (var email in await _grainFactory.GetGrain<IBuildingAccessGrain>(buildingId).GetMemberEmailsAsync())
+        {
+            var role = await _grainFactory.GetGrain<IUserGrain>(email.Trim().ToLowerInvariant())
+                .GetBuildingRoleAsync(buildingId);
+            if (role is BuildingRole.Manager or BuildingRole.SubstituteManager)
+            {
+                await AddAsync(email, buildingId, type, title, body, link, actorEmail);
+            }
         }
     }
 

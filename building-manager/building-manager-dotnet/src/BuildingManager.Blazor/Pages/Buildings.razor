@@ -1,12 +1,14 @@
 @page "/buildings"
+@attribute [Authorize]
 @inject IBuildingService BuildingService
+@inject IBuildingAccessService Access
 @inject NavigationManager Navigation
 
 <PageTitle>Buildings</PageTitle>
 
 <MudText Typo="Typo.h3" Class="mb-4">Buildings</MudText>
 
-@if (_canManage)
+@if (_canCreateBuildings)
 {
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="NavigateToNewBuilding" Class="mb-4">
         Add Building
@@ -38,7 +40,7 @@
         </MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        <MudTd Colspan="6" Class="pa-4" Align="Align.Center">No buildings yet.</MudTd>
+        <MudTd Colspan="6" Class="pa-4" Style="text-align: center;">No buildings yet.</MudTd>
     </NoRecordsContent>
 </MudTable>
 
@@ -46,20 +48,13 @@
     private List<BuildingSummary> _buildings = new();
     private bool _loading = true;
     private string? _loadError;
-    private bool _canManage;
-
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
+    private bool _canCreateBuildings;
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
-
         try
         {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
             _buildings = await BuildingService.GetBuildingsAsync();
         }
         catch (Exception ex)
@@ -79,6 +74,6 @@
 
     private void ViewBuilding(string id)
     {
-        Navigation.NavigateTo($"/buildings/{id}");
+        Navigation.NavigateTo($"/buildings/{Uri.EscapeDataString(id)}");
     }
 }

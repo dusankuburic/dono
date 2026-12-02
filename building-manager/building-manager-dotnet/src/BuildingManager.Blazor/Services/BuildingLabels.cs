@@ -35,6 +35,15 @@ public static class BuildingLabels
         _ => role.ToString()
     };
 
+    public static string BuildingRole(BuildingRole role) => role switch
+    {
+        Core.Enums.BuildingRole.Manager => "Manager",
+        Core.Enums.BuildingRole.SubstituteManager => "Substitute manager",
+        Core.Enums.BuildingRole.Owner => "Owner",
+        Core.Enums.BuildingRole.Tenant => "Tenant",
+        _ => role.ToString()
+    };
+
     public static string KeyType(KeyType type) => type switch
     {
         Core.Enums.KeyType.EntranceMain => "Main entrance",

@@ -19,13 +19,15 @@ public class BuildingsController : ControllerBase
     private readonly IGrainFactory _grainFactory;
     private readonly INotificationDispatcher _notifications;
     private readonly FinanceReportGenerator _financeReports;
+    private readonly IBuildingAccess _access;
 
     public BuildingsController(IGrainFactory grainFactory, INotificationDispatcher notifications,
-        FinanceReportGenerator financeReports)
+        FinanceReportGenerator financeReports, IBuildingAccess access)
     {
         _grainFactory = grainFactory;
         _notifications = notifications;
         _financeReports = financeReports;
+        _access = access;
     }
 
     [HttpGet]
@@ -75,7 +77,7 @@ public class BuildingsController : ControllerBase
     }
 
     [HttpPost("{buildingId}/initialize")]
-    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.ManagerRole)]
     public async Task<ActionResult> InitializeBuilding(string buildingId, [FromBody] BuildingInfoRequest request)
     {
         var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
@@ -94,10 +96,9 @@ public class BuildingsController : ControllerBase
         };
         await grain.InitializeAsync(info);
 
-        var email = User.FindFirst("email")?.Value;
-        if (!string.IsNullOrEmpty(email))
+        if (_access.Email is { } email)
         {
-            await _grainFactory.GetGrain<IUserGrain>(email).GrantBuildingAccessAsync(buildingId);
+            await _grainFactory.GetGrain<IUserGrain>(email).GrantBuildingAccessAsync(buildingId, BuildingRole.Manager);
         }
 
         return StatusCode(StatusCodes.Status201Created);
@@ -171,10 +172,20 @@ public class BuildingsController : ControllerBase
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<ActionResult<IEnumerable<ResidentInfo>>> GetResidents(string buildingId)
     {
-        var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
-        var residents = await grain.GetResidentsAsync();
-        return Ok(residents);
+        var residents = (await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetResidentsAsync()).ToList();
+        if (await _access.CanManageAsync(buildingId))
+            return Ok(residents);
+
+        var email = _access.Email;
+        var seesOwners = await _access.IsOwnerAsync(buildingId);
+        return Ok(residents.Select(resident =>
+            IsOwn(resident, email) || (seesOwners && resident.Role is ResidentRole.Owner or ResidentRole.CoOwner)
+                ? resident
+                : resident with { Phone = null, Email = null }));
     }
+
+    private static bool IsOwn(ResidentInfo resident, string? email) =>
+        email is not null && string.Equals(resident.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase);
 
     [HttpPost("{buildingId}/residents")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
@@ -184,6 +195,7 @@ public class BuildingsController : ControllerBase
         var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
         var resident = ToResident(Guid.NewGuid(), request);
         await grain.AddResidentAsync(resident);
+        await LinkAccountAsync(buildingId, resident);
         return StatusCode(StatusCodes.Status201Created, resident);
     }
 
@@ -192,8 +204,39 @@ public class BuildingsController : ControllerBase
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<IActionResult> UpdateResident(string buildingId, Guid residentId, [FromBody] ResidentInfoRequest request)
     {
-        await _grainFactory.GetGrain<IBuildingGrain>(buildingId).UpdateResidentAsync(ToResident(residentId, request));
+        var resident = ToResident(residentId, request);
+        await _grainFactory.GetGrain<IBuildingGrain>(buildingId).UpdateResidentAsync(resident);
+        await LinkAccountAsync(buildingId, resident);
         return Ok();
+    }
+
+    private async Task LinkAccountAsync(string buildingId, ResidentInfo resident)
+    {
+        if (string.IsNullOrWhiteSpace(resident.Email))
+            return;
+
+        var user = _grainFactory.GetGrain<IUserGrain>(resident.Email.Trim().ToLowerInvariant());
+        try
+        {
+            await user.GetProfileAsync();
+        }
+        catch (KeyNotFoundException)
+        {
+            return;
+        }
+
+        if (AuthPolicies.Manages(await user.GetBuildingRoleAsync(buildingId)))
+            return;
+
+        var role = resident.Role switch
+        {
+            ResidentRole.Owner or ResidentRole.CoOwner => BuildingRole.Owner,
+            _ => BuildingRole.Tenant
+        };
+        if (await user.GetBuildingRoleAsync(buildingId) != role)
+        {
+            await user.GrantBuildingAccessAsync(buildingId, role);
+        }
     }
 
     [HttpDelete("{buildingId}/residents/{residentId:guid}")]
@@ -298,9 +341,11 @@ public class BuildingsController : ControllerBase
         var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
         var residents = await grain.GetResidentsAsync();
 
+        var canManage = await _access.CanManageAsync(buildingId);
+
         ResidentInfo? reporter;
         string? reporterName;
-        if (request.ReportedByResidentId != Guid.Empty && IsManager())
+        if (request.ReportedByResidentId != Guid.Empty && canManage)
         {
             reporter = residents.FirstOrDefault(r => r.Id == request.ReportedByResidentId)
                 ?? throw new ArgumentException("The selected resident is not registered in this building.");
@@ -311,7 +356,7 @@ public class BuildingsController : ControllerBase
             var email = User.FindFirst("email")?.Value;
             reporter = string.IsNullOrEmpty(email) ? null : residents
                 .FirstOrDefault(r => string.Equals(r.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase));
-            if (reporter is null && !IsManager())
+            if (reporter is null && !canManage)
             {
                 throw new ArgumentException(
                     "No resident of this building is registered with your account email; ask the manager to record you first.");
@@ -436,6 +481,9 @@ public class BuildingsController : ControllerBase
     public async Task<ActionResult<FinancialSummary>> GetFinancialSummary(string buildingId,
         [FromQuery] DateTime? from, [FromQuery] DateTime? to)
     {
+        if (await CallerOwnerUnitsAsync(buildingId) is { Count: 0 })
+            return Forbid("Building finances are visible to managers and owners.");
+
         var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
         var summary = await grain.GetFinancialSummaryAsync(from, to);
         return Ok(summary);
@@ -499,10 +547,9 @@ public class BuildingsController : ControllerBase
         var status = await _grainFactory.GetGrain<IBuildingGrain>(buildingId)
             .GetPaymentStatusAsync(year ?? now.Year, month ?? now.Month);
 
-        if (IsManager())
+        if (await CallerOwnerUnitsAsync(buildingId) is not { } ownUnits)
             return status;
 
-        var ownUnits = await OwnUnitsAsync(buildingId);
         return status with { Units = status.Units.Where(u => ownUnits.Contains(u.UnitNumber)).ToList() };
     }
 
@@ -529,8 +576,8 @@ public class BuildingsController : ControllerBase
         [FromQuery, Required] string unit, [FromQuery, Range(1, 120)] int? months)
     {
         unit = unit.Trim();
-        if (!IsManager() && !(await OwnUnitsAsync(buildingId)).Contains(unit))
-            return Forbid();
+        if (await CallerOwnerUnitsAsync(buildingId) is { } ownUnits && !ownUnits.Contains(unit))
+            return Forbid("Payment history is visible to managers and the unit's owners.");
 
         var history = await _grainFactory.GetGrain<IBuildingGrain>(buildingId)
             .GetUnitPaymentHistoryAsync(unit, months ?? 12);
@@ -586,8 +633,25 @@ public class BuildingsController : ControllerBase
 
     [HttpGet("{buildingId}/finance/fee-structures")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
-    public async Task<ActionResult<List<FeeStructureInfo>>> GetFeeStructures(string buildingId) =>
-        Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetFeeStructuresAsync());
+    public async Task<ActionResult<List<FeeStructureInfo>>> GetFeeStructures(string buildingId)
+    {
+        if (await CallerOwnerUnitsAsync(buildingId) is { Count: 0 })
+            return Forbid("Fee structures are visible to managers and owners.");
+
+        return Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetFeeStructuresAsync());
+    }
+
+    [HttpGet("{buildingId}/role")]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<CallerBuildingRole>> GetCallerRole(string buildingId)
+    {
+        var role = await _access.RoleAsync(buildingId);
+        return Ok(new CallerBuildingRole
+        {
+            Role = _access.IsAdmin ? "Admin" : role.ToString(),
+            CanManage = AuthPolicies.Manages(role)
+        });
+    }
 
     [HttpGet("{buildingId}/access")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
@@ -601,12 +665,13 @@ public class BuildingsController : ControllerBase
         {
             try
             {
-                var profile = await _grainFactory.GetGrain<IUserGrain>(email).GetProfileAsync();
+                var user = _grainFactory.GetGrain<IUserGrain>(email);
+                var profile = await user.GetProfileAsync();
                 members.Add(new BuildingMember
                 {
                     Email = profile.Email,
                     DisplayName = profile.DisplayName,
-                    Role = profile.Role
+                    Role = await user.GetBuildingRoleAsync(buildingId)
                 });
             }
             catch (KeyNotFoundException)
@@ -621,12 +686,21 @@ public class BuildingsController : ControllerBase
     [HttpPut("{buildingId}/access/{email}")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
-    public async Task<IActionResult> GrantAccess(string buildingId, string email)
+    public async Task<IActionResult> GrantAccess(string buildingId, string email, [FromQuery] UserRole? role = null)
     {
+        await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetSummaryAsync();
+
+        var buildingRole = role switch
+        {
+            null or UserRole.Owner => BuildingRole.Owner,
+            UserRole.Tenant => BuildingRole.Tenant,
+            UserRole.Manager => BuildingRole.Manager,
+            UserRole.SubstituteManager => BuildingRole.SubstituteManager,
+            _ => throw new ArgumentException("Only owner, tenant, manager and substitute manager roles can be granted per building.", nameof(role))
+        };
+
         var normalizedEmail = email.Trim().ToLowerInvariant();
-        var userGrain = _grainFactory.GetGrain<IUserGrain>(normalizedEmail);
-        await userGrain.GetProfileAsync();
-        await userGrain.GrantBuildingAccessAsync(buildingId);
+        await _grainFactory.GetGrain<IUserGrain>(normalizedEmail).GrantBuildingAccessAsync(buildingId, buildingRole);
         return Ok();
     }
 
@@ -647,20 +721,8 @@ public class BuildingsController : ControllerBase
         return utc;
     }
 
-    private bool IsManager() => AuthPolicies.ManageRoles.Any(User.IsInRole);
-
-    private async Task<HashSet<string>> OwnUnitsAsync(string buildingId)
-    {
-        var email = User.FindFirst("email")?.Value;
-        if (string.IsNullOrEmpty(email))
-            return new HashSet<string>();
-
-        var residents = await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetResidentsAsync();
-        return residents
-            .Where(r => r.UnitNumber is not null && string.Equals(r.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase))
-            .Select(r => r.UnitNumber!)
-            .ToHashSet();
-    }
+    private async Task<HashSet<string>?> CallerOwnerUnitsAsync(string buildingId) =>
+        await _access.CanManageAsync(buildingId) ? null : await _access.OwnedUnitsAsync(buildingId);
 
     [HttpDelete("{buildingId}/access/{email}")]
     [Authorize(Policy = AuthPolicies.ManageOnly)]
@@ -668,9 +730,37 @@ public class BuildingsController : ControllerBase
     public async Task<IActionResult> RevokeAccess(string buildingId, string email)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
-        await _grainFactory.GetGrain<IUserGrain>(normalizedEmail).RevokeBuildingAccessAsync(buildingId);
+        if (string.Equals(normalizedEmail, _access.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("You cannot revoke your own access to a building you are managing.");
+        }
+
+        var target = _grainFactory.GetGrain<IUserGrain>(normalizedEmail);
+        var removingManager = AuthPolicies.Manages(await target.GetBuildingRoleAsync(buildingId));
+        if (removingManager && !_access.IsAdmin)
+        {
+            var otherManagers = 0;
+            foreach (var member in await _grainFactory.GetGrain<IBuildingAccessGrain>(buildingId).GetMemberEmailsAsync())
+            {
+                if (string.Equals(member, normalizedEmail, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (AuthPolicies.Manages(await _grainFactory.GetGrain<IUserGrain>(member).GetBuildingRoleAsync(buildingId)))
+                    otherManagers++;
+            }
+
+            if (otherManagers == 0)
+                throw new InvalidOperationException("A building needs at least one manager; appoint a successor first.");
+        }
+
+        await target.RevokeBuildingAccessAsync(buildingId);
         return Ok();
     }
+}
+
+public record CallerBuildingRole
+{
+    public string Role { get; init; } = string.Empty;
+    public bool CanManage { get; init; }
 }
 
 public record BuildingInfoRequest

@@ -1,3 +1,4 @@
+using BuildingManager.Core.Enums;
 using BuildingManager.Core.Security;
 using BuildingManager.Orleans.Interfaces;
 using Orleans;
@@ -69,17 +70,31 @@ public class UserGrain : Grain, IUserGrain
         });
     }
 
-    public async Task GrantBuildingAccessAsync(string buildingId)
+    public async Task GrantBuildingAccessAsync(string buildingId, BuildingRole role)
     {
         if (string.IsNullOrEmpty(_state.State.PasswordHash))
             throw new KeyNotFoundException($"No account for '{this.GetPrimaryKeyString()}'.");
 
         if (string.IsNullOrWhiteSpace(buildingId))
             throw new ArgumentException("Building id is required", nameof(buildingId));
+        if (role is not (BuildingRole.Manager or BuildingRole.SubstituteManager or BuildingRole.Owner or BuildingRole.Tenant))
+            throw new ArgumentException("Unknown building role.", nameof(role));
 
+        var changed = false;
         if (!_state.State.AccessibleBuildingIds.Contains(buildingId))
         {
             _state.State.AccessibleBuildingIds.Add(buildingId);
+            changed = true;
+        }
+
+        if (!_state.State.BuildingRoles.TryGetValue(buildingId, out var current) || current != role)
+        {
+            _state.State.BuildingRoles[buildingId] = role;
+            changed = true;
+        }
+
+        if (changed)
+        {
             await _state.WriteStateAsync();
         }
 
@@ -89,7 +104,13 @@ public class UserGrain : Grain, IUserGrain
 
     public async Task RevokeBuildingAccessAsync(string buildingId)
     {
-        if (_state.State.AccessibleBuildingIds.Remove(buildingId))
+        var changed = _state.State.AccessibleBuildingIds.Remove(buildingId);
+        if (_state.State.BuildingRoles.Remove(buildingId))
+        {
+            changed = true;
+        }
+
+        if (changed)
         {
             await _state.WriteStateAsync();
         }
@@ -102,6 +123,33 @@ public class UserGrain : Grain, IUserGrain
     {
         return Task.FromResult(_state.State.AccessibleBuildingIds.Contains(buildingId));
     }
+
+    public Task<BuildingRole> GetBuildingRoleAsync(string buildingId) => Task.FromResult(RoleIn(buildingId));
+
+    public Task<List<BuildingMembership>> GetMembershipsAsync() =>
+        Task.FromResult(_state.State.AccessibleBuildingIds
+            .Select(id => new BuildingMembership { BuildingId = id, Role = RoleIn(id) })
+            .ToList());
+
+    private BuildingRole RoleIn(string buildingId)
+    {
+        if (!_state.State.AccessibleBuildingIds.Contains(buildingId))
+        {
+            return BuildingRole.None;
+        }
+
+        return _state.State.BuildingRoles.TryGetValue(buildingId, out var role)
+            ? role
+            : LegacyBuildingRole(_state.State.Role);
+    }
+
+    private static BuildingRole LegacyBuildingRole(UserRole accountRole) => accountRole switch
+    {
+        UserRole.Manager => BuildingRole.Manager,
+        UserRole.SubstituteManager => BuildingRole.SubstituteManager,
+        UserRole.Tenant => BuildingRole.Tenant,
+        _ => BuildingRole.Owner
+    };
 
     public Task<List<string>> GetAccessibleBuildingIdsAsync()
     {
@@ -224,4 +272,5 @@ public class UserAccountState
     [Id(8)] public string? PasswordResetTokenHash { get; set; }
     [Id(9)] public DateTime? PasswordResetExpiresAt { get; set; }
     [Id(10)] public List<string> ActiveSessionIds { get; set; } = new();
+    [Id(11)] public Dictionary<string, BuildingRole> BuildingRoles { get; set; } = new();
 }

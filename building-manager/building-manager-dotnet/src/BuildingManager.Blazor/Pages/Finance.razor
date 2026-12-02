@@ -1,8 +1,10 @@
 @page "/finance"
+@attribute [Authorize]
 @inject IBuildingService BuildingService
 @inject IFinanceService FinanceService
 @inject IReportService ReportService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject IDialogService DialogService
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
@@ -14,7 +16,14 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
     </MudAlert>
 }
 else if (_loadError is not null)
@@ -104,6 +113,7 @@ else
     private string? _buildingId;
     private bool _noBuildings;
     private bool _canManage;
+    private bool _canCreateBuildings;
     private FinancialSummary? _summary;
     private MonthPaymentStatus? _status;
     private MonthLedger? _ledger;
@@ -139,6 +149,7 @@ else
     private string _feeName = "Standard";
     private decimal _amountPerM2;
     private decimal? _fixedAmount;
+    private string? _feeError;
 
     private int _feeStartMonths;
 
@@ -153,20 +164,13 @@ else
         return monthsAhead == 0 ? $"Now (applies to {name})" : $"1 {name}";
     }
 
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
-
     private bool IsNextMonthBeyondLimit => new DateTime(_year, _month, 1) >= new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(1);
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
-
         try
         {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
             _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
             if (_buildingId is null)
             {
@@ -174,6 +178,7 @@ else
                 return;
             }
 
+            _canManage = await Access.CanManageAsync(_buildingId);
             _summary = await BuildingService.GetFinancialSummaryAsync(_buildingId);
             await LoadMonth();
             if (_canManage)
@@ -219,6 +224,7 @@ else
         (_year, _month) = (next.Year, next.Month);
         _historyUnit = null;
         _history = null;
+        _paymentFormOpen = false;
         _busy = true;
         await LoadMonth();
         _busy = false;
@@ -358,8 +364,10 @@ else
 
     private async Task SaveFee()
     {
-        if (_amountPerM2 < 0)
+        _feeError = null;
+        if (_amountPerM2 < 0 || (_fixedAmount ?? 0) < 0 || (_amountPerM2 == 0 && (_fixedAmount ?? 0) == 0))
         {
+            _feeError = "Enter a positive amount per m² or fixed amount.";
             return;
         }
 
@@ -375,7 +383,7 @@ else
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Could not save fee: {ex.Message}", Severity.Error);
+            _feeError = $"Could not save fee: {ex.Message}";
         }
         finally
         {
@@ -402,7 +410,10 @@ else
     {
         if (_status is null)
         {
-            <MudProgressLinear Indeterminate="true" />
+            if (_error is null)
+            {
+                <MudProgressLinear Indeterminate="true" />
+            }
             return;
         }
 
@@ -466,7 +477,7 @@ else
                 </MudTd>
             </RowTemplate>
             <NoRecordsContent>
-                <MudTd Colspan="6" Class="pa-4" Align="Align.Center">
+                <MudTd Colspan="6" Class="pa-4" Style="text-align: center;">
                     @(_canManage ? "This building has no units yet." : "You are not registered as a resident of any unit in this building.")
                 </MudTd>
             </NoRecordsContent>
@@ -567,7 +578,7 @@ else
                 <MudTd>@context.Notes</MudTd>
             </RowTemplate>
             <NoRecordsContent>
-                <MudTd Colspan="7" Class="pa-2">No payments.</MudTd>
+                <MudTd Colspan="@(showUnit ? 7 : 6)" Class="pa-2">No payments.</MudTd>
             </NoRecordsContent>
         </MudTable>
     };
@@ -576,7 +587,10 @@ else
     {
         if (_ledger is null)
         {
-            <MudProgressLinear Indeterminate="true" />
+            if (_error is null)
+            {
+                <MudProgressLinear Indeterminate="true" />
+            }
             return;
         }
 
@@ -651,7 +665,7 @@ else
                 <MudTd DataLabel="Fee">@context.Name</MudTd>
                 <MudTd DataLabel="Per m²">@FinanceLabels.Money(context.AmountPerM2)</MudTd>
                 <MudTd DataLabel="Fixed">@(context.FixedAmount is { } fixedAmount ? FinanceLabels.Money(fixedAmount) : "-")</MudTd>
-                <MudTd DataLabel="Starts">@context.EffectiveFrom.ToLocalTime().ToString("yyyy-MM-dd")</MudTd>
+                <MudTd DataLabel="Starts">@context.EffectiveFrom.ToString("yyyy-MM-dd")</MudTd>
                 <MudTd>
                     @{ var (text, color) = FeeState(context); }
                     <MudChip Size="Size.Small" Color="@color">@text</MudChip>
@@ -664,7 +678,7 @@ else
 
         <MudPaper Class="pa-4" Elevation="2">
             <MudText Typo="Typo.h6" Class="mb-2">@(_fees.Count == 0 ? "Set the monthly fee" : "Change the fee")</MudText>
-            <MudGrid AlignItems="End">
+            <MudGrid Class="align-end">
                 <MudItem xs="12" sm="6" md="3">
                     <MudTextField @bind-Value="_feeName" Label="Fee name" MaxLength="100" />
                 </MudItem>
@@ -689,6 +703,10 @@ else
                     </MudButton>
                 </MudItem>
             </MudGrid>
+            @if (_feeError is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_feeError</MudAlert>
+            }
             <MudText Typo="Typo.caption" Class="mt-2">
                 Monthly fee = fixed amount + (amount per m² × unit area). A fee starting now applies to the whole current month;
                 a scheduled fee applies from the 1st of its month. Earlier months keep the fee that was in force then.

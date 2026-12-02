@@ -1,6 +1,8 @@
 @page "/workorders"
+@attribute [Authorize]
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject ISnackbar Snackbar
 
 <PageTitle>Work Orders</PageTitle>
@@ -18,7 +20,14 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
     </MudAlert>
 }
 else if (_loadError is not null)
@@ -249,7 +258,7 @@ else
             </MudTd>
         </RowTemplate>
         <NoRecordsContent>
-            <MudTd Colspan="6" Class="pa-4" Align="Align.Center">
+            <MudTd Colspan="6" Class="pa-4" Style="text-align: center;">
                 @(_workOrders.Count == 0 ? "No problems reported yet." : "No work orders match this filter.")
             </MudTd>
         </NoRecordsContent>
@@ -262,6 +271,7 @@ else
     private string? _loadError;
     private bool _loading = true;
     private bool _canManage;
+    private bool _canCreateBuildings;
     private bool _busy;
     private List<WorkOrderInfo> _workOrders = new();
     private List<UnitInfo> _units = new();
@@ -275,9 +285,6 @@ else
     private WorkOrderStatus _newStatus;
     private string? _note;
     private string? _updateError;
-
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
 
     private sealed class ReportForm
     {
@@ -324,13 +331,9 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
-
         try
         {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
             _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
             if (_buildingId is null)
             {
@@ -338,6 +341,7 @@ else
                 return;
             }
 
+            _canManage = await Access.CanManageAsync(_buildingId);
             await LoadWorkOrders();
             _units = (await BuildingService.GetUnitsAsync(_buildingId)).ToList();
             if (_canManage)

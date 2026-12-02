@@ -1,6 +1,8 @@
 @page "/buildings/{BuildingId}"
+@attribute [Authorize]
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 
@@ -215,7 +217,7 @@ else
             }
         </RowTemplate>
         <NoRecordsContent>
-            <MudTd Colspan="7" Class="pa-4" Align="Align.Center">
+            <MudTd Colspan="@(_canManage ? 7 : 6)" Class="pa-4" Style="text-align: center;">
                 No units registered.@(_canManage ? " Add the building's apartments, shops and garages with their ownership shares." : "")
             </MudTd>
         </NoRecordsContent>
@@ -228,10 +230,17 @@ else
             People who can see this building. Residents need access to report work orders.
         </MudText>
 
-        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2" Style="flex-wrap: wrap;">
             <MudTextField @bind-Value="_grantEmail" Label="Email of a registered user" Variant="Variant.Outlined"
-                          Margin="Margin.Dense" Style="max-width: 360px;"
+                          Margin="Margin.Dense" Immediate="true" Style="min-width: 260px; max-width: 360px;"
                           Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Email" />
+            <MudSelect T="UserRole" @bind-Value="_grantRole" Label="Role" Variant="Variant.Outlined"
+                       Margin="Margin.Dense" Style="min-width: 190px; max-width: 220px;">
+                <MudSelectItem Value="UserRole.Owner">Owner</MudSelectItem>
+                <MudSelectItem Value="UserRole.Tenant">Tenant</MudSelectItem>
+                <MudSelectItem Value="UserRole.Manager">Manager</MudSelectItem>
+                <MudSelectItem Value="UserRole.SubstituteManager">Substitute manager</MudSelectItem>
+            </MudSelect>
             <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd"
                        OnClick="GrantAccess" Disabled="@(_accessBusy || string.IsNullOrWhiteSpace(_grantEmail))">
                 Grant access
@@ -253,7 +262,7 @@ else
             <RowTemplate>
                 <MudTd DataLabel="Name">@context.DisplayName</MudTd>
                 <MudTd DataLabel="Email">@context.Email</MudTd>
-                <MudTd DataLabel="Role">@context.Role</MudTd>
+                <MudTd DataLabel="Role">@BuildingLabels.BuildingRole(context.Role)</MudTd>
                 <MudTd Style="text-align: right;">
                     @if (!string.Equals(context.Email, _currentEmail, StringComparison.OrdinalIgnoreCase))
                     {
@@ -264,7 +273,7 @@ else
                 </MudTd>
             </RowTemplate>
             <NoRecordsContent>
-                <MudTd Colspan="4" Class="pa-4" Align="Align.Center">Nobody has been given access yet.</MudTd>
+                <MudTd Colspan="4" Class="pa-4" Style="text-align: center;">Nobody has been given access yet.</MudTd>
             </NoRecordsContent>
         </MudTable>
     }
@@ -279,6 +288,7 @@ else
     private string? _currentEmail;
     private List<BuildingMember> _members = new();
     private string _grantEmail = string.Empty;
+    private UserRole _grantRole = UserRole.Owner;
     private string? _accessError;
     private bool _accessBusy;
 
@@ -335,8 +345,19 @@ else
     [CascadingParameter]
     private Task<AuthenticationState>? AuthState { get; set; }
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnParametersSetAsync()
     {
+        _loadError = null;
+        _summary = null;
+        _units = new();
+        _info = null;
+        _infoError = null;
+        _unitForm = null;
+        _unitError = null;
+        _members = new();
+        _accessError = null;
+        _canManage = false;
+
         try
         {
             _summary = await BuildingService.GetBuildingAsync(BuildingId);
@@ -347,18 +368,18 @@ else
             {
                 await BuildingSelection.SetSelectedBuildingIdAsync(BuildingId);
             }
+
+            if (AuthState is not null)
+            {
+                _currentEmail = (await AuthState).User.FindFirst("email")?.Value;
+            }
+
+            _canManage = await Access.CanManageAsync(BuildingId);
         }
         catch (Exception ex)
         {
             _loadError = $"Could not load building: {ex.Message}";
             return;
-        }
-
-        if (AuthState is not null)
-        {
-            var user = (await AuthState).User;
-            _currentEmail = user.FindFirst("email")?.Value;
-            _canManage = UserRoles.CanManage(user);
         }
 
         if (_canManage)
@@ -553,7 +574,7 @@ else
         try
         {
             var email = _grantEmail.Trim();
-            await BuildingService.GrantAccessAsync(BuildingId, email, UserRole.Owner);
+            await BuildingService.GrantAccessAsync(BuildingId, email, _grantRole);
             _grantEmail = string.Empty;
             Snackbar.Add($"{email} can now access this building", Severity.Success);
             await LoadMembers();

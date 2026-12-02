@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject IAuthService AuthService
 @inject INotificationService NotificationService
 @inject AuthenticationStateProvider AuthStateProvider
@@ -67,7 +68,10 @@
                     <MudNavLink Href="/workorders" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Build">Work Orders</MudNavLink>
                     <MudNavLink Href="/keys" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.VpnKey">Keys</MudNavLink>
                     <MudNavLink Href="/finance" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.AttachMoney">Finance</MudNavLink>
-                    <MudNavLink Href="/deadlines" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.EventAvailable">Deadlines</MudNavLink>
+                    @if (_canManageSelected)
+                    {
+                        <MudNavLink Href="/deadlines" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.EventAvailable">Deadlines</MudNavLink>
+                    }
                     <MudNavLink Href="/assemblies" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.HowToVote">Assemblies</MudNavLink>
                     <MudNavLink Href="/announcements" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Campaign">Announcements</MudNavLink>
                     <MudNavLink Href="/documents" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.FolderOpen">Documents</MudNavLink>
@@ -89,6 +93,7 @@
     private bool _drawerOpen = true;
     private List<BuildingSummary> _buildings = new();
     private string? _selectedBuildingId;
+    private bool _canManageSelected;
     private int _unreadNotifications;
     private PeriodicTimer? _notificationTimer;
 
@@ -122,10 +127,11 @@
         {
             _buildings = await BuildingService.GetBuildingsAsync();
             _selectedBuildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            _canManageSelected = _selectedBuildingId is not null && await Access.CanManageAsync(_selectedBuildingId);
         }
         catch
         {
-
+            _canManageSelected = false;
         }
     }
 

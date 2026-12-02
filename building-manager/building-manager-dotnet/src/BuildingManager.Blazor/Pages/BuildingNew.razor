@@ -1,13 +1,19 @@
 @page "/buildings/new"
+@attribute [Authorize]
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject NavigationManager Navigation
 
 <PageTitle>Add a building</PageTitle>
 
 <MudText Typo="Typo.h4" Class="mb-4">Add New Building</MudText>
 
-@if (!_canManage)
+@if (!_checked)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (!_canManage)
 {
     <MudAlert Severity="Severity.Info">Only building managers can add buildings.</MudAlert>
 }
@@ -72,17 +78,13 @@ else
     private BuildingViewModel _building = new();
     private string? _error;
     private bool _busy;
+    private bool _checked;
     private bool _canManage;
-
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
+        _canManage = await Access.CanCreateBuildingsAsync();
+        _checked = true;
     }
 
     private async Task HandleSubmit()

@@ -32,14 +32,18 @@ public class SchedulerGrainClusterTests : IClassFixture<ClusterFixture>
 
         var managerEmail = $"manager-{Guid.NewGuid():N}@test.local";
         var ownerEmail = $"owner-{Guid.NewGuid():N}@test.local";
-        foreach (var (email, role) in new[] { (managerEmail, UserRole.Manager), (ownerEmail, UserRole.Owner) })
+        foreach (var (email, accountRole, buildingRole) in new[]
+                 {
+                     (managerEmail, UserRole.Manager, BuildingRole.Manager),
+                     (ownerEmail, UserRole.Owner, BuildingRole.Owner)
+                 })
         {
             var user = GrainFactory.GetGrain<IUserGrain>(email);
             await user.RegisterAsync(new RegisterUserRequest
             {
-                Email = email, DisplayName = email, Role = role, Password = "S3curePass!"
+                Email = email, DisplayName = email, Role = accountRole, Password = "S3curePass!"
             });
-            await user.GrantBuildingAccessAsync(buildingId);
+            await user.GrantBuildingAccessAsync(buildingId, buildingRole);
         }
 
         return (buildingId, building, managerEmail, ownerEmail);

@@ -1,6 +1,8 @@
 @page "/assemblies"
+@attribute [Authorize]
 @inject IAssemblyService AssemblyService
 @inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
 @inject NavigationManager Navigation
 
 <PageTitle>Assemblies</PageTitle>
@@ -18,7 +20,14 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
     </MudAlert>
 }
 else if (_error is not null)
@@ -57,7 +66,7 @@ else
             </MudTd>
         </RowTemplate>
         <NoRecordsContent>
-            <MudTd Colspan="6" Class="pa-4" Align="Align.Center">No assemblies yet.</MudTd>
+            <MudTd Colspan="6" Class="pa-4" Style="text-align: center;">No assemblies yet.</MudTd>
         </NoRecordsContent>
     </MudTable>
 }
@@ -66,28 +75,23 @@ else
     private string? _buildingId;
     private bool _noBuildings;
     private bool _canManage;
+    private bool _canCreateBuildings;
     private List<AssemblySummary>? _assemblies;
     private string? _error;
 
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthState { get; set; }
-
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
-        {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
-
-        _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
-        if (_buildingId is null)
-        {
-            _noBuildings = true;
-            return;
-        }
-
         try
         {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
+            _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            if (_buildingId is null)
+            {
+                _noBuildings = true;
+                return;
+            }
+
+            _canManage = await Access.CanManageAsync(_buildingId);
             _assemblies = await AssemblyService.GetAssembliesAsync(_buildingId);
         }
         catch (Exception ex)

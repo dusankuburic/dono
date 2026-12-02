@@ -44,8 +44,11 @@ public class AuthorizationMessageHandler : DelegatingHandler
             }
             else if (!IsOnPublicAuthPage())
             {
-
-                _navigation.NavigateTo("login", forceLoad: true);
+                var relative = _navigation.ToBaseRelativePath(_navigation.Uri);
+                var target = string.IsNullOrWhiteSpace(relative)
+                    ? "login"
+                    : $"login?returnUrl={Uri.EscapeDataString("/" + relative.TrimStart('/'))}";
+                _navigation.NavigateTo(target, forceLoad: true);
             }
         }
 
