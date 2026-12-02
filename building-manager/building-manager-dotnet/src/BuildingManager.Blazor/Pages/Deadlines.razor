@@ -8,7 +8,7 @@
 
 <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4">
     <MudText Typo="Typo.h3">Deadlines</MudText>
-    @if (!_adding && _buildingId is not null)
+    @if (_canManage && !_adding && _buildingId is not null)
     {
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="StartAdd">
             Add deadline
@@ -19,7 +19,14 @@
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+        @if (_canManage)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
     </MudAlert>
 }
 else if (_loading)
@@ -112,7 +119,7 @@ else
             </MudTd>
         </RowTemplate>
         <NoRecordsContent>
-            <MudTd Colspan="4" Class="pa-4" Align="Align.Center">No open deadlines — a calm month.</MudTd>
+            <MudTd Colspan="4" Class="pa-4" Style="text-align: center;">No open deadlines — a calm month.</MudTd>
         </NoRecordsContent>
     </MudTable>
 
@@ -142,7 +149,7 @@ else
 @code {
     private string? _buildingId;
     private bool _noBuildings;
-    private bool _canManage = true;
+    private bool _canManage;
     private List<DeadlineInfo> _open = new();
     private List<DeadlineInfo> _completed = new();
     private bool _loading = true;
@@ -164,37 +171,53 @@ else
 
     private (string Text, Color Color) Status(DeadlineInfo deadline)
     {
-        var until = deadline.DueAtUtc - DateTime.UtcNow;
-        if (until <= TimeSpan.Zero)
+        var days = (deadline.DueAtUtc.ToLocalTime().Date - DateTime.Today).Days;
+        if (days < 0)
         {
             return ("Overdue", Color.Error);
         }
-
-        return until.Days switch
+        if (days == 0)
         {
-            <= 1 => ("Due tomorrow", Color.Error),
-            <= 3 => ($"Due in {until.Days} days", Color.Warning),
-            <= 7 => ($"Due in {until.Days} days", Color.Info),
-            _ => ($"Due in {until.Days} days", Color.Default)
-        };
+            return ("Due today", Color.Error);
+        }
+        if (days == 1)
+        {
+            return ("Due tomorrow", Color.Error);
+        }
+
+        var color = days <= 3 ? Color.Warning : days <= 7 ? Color.Info : Color.Default;
+        return ($"Due in {days} days", color);
     }
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthState is not null)
+        try
         {
-            _canManage = UserRoles.CanManage((await AuthState).User);
-        }
+            if (AuthState is not null)
+            {
+                _canManage = UserRoles.CanManage((await AuthState).User);
+            }
 
-        _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
-        if (_buildingId is null)
+            _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            if (_buildingId is null)
+            {
+                _noBuildings = true;
+                return;
+            }
+
+            if (_canManage)
+            {
+                await Reload();
+            }
+        }
+        catch (Exception ex)
         {
-            _noBuildings = true;
+            _error = ex.Message;
+        }
+        finally
+        {
             _loading = false;
-            return;
         }
-
-        await Reload();
     }
 
     private async Task Reload()

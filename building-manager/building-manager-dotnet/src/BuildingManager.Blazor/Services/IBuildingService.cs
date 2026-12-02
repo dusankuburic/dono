@@ -11,6 +11,10 @@ public interface IBuildingService
     Task<BuildingInfo> GetBuildingInfoAsync(string buildingId);
     Task UpdateBuildingAsync(string buildingId, BuildingInfoRequest info);
 
+    void ForgetBuildings();
+
+    event Action? BuildingsChanged;
+
     Task SetFeeStructureAsync(string buildingId, string name, decimal amountPerM2, decimal? fixedAmount, DateTime? effectiveFrom = null);
     Task<List<FeeStructureInfo>> GetFeeStructuresAsync(string buildingId);
 
@@ -38,7 +42,7 @@ public interface IBuildingService
 
     Task<List<BuildingMember>> GetMembersAsync(string buildingId);
 
-    Task GrantAccessAsync(string buildingId, string email);
+    Task GrantAccessAsync(string buildingId, string email, UserRole role);
 
     Task RevokeAccessAsync(string buildingId, string email);
 }

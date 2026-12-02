@@ -11,11 +11,15 @@ public interface INotificationService
     Task<int> GetUnreadCountAsync();
     Task MarkReadAsync(Guid notificationId);
     Task MarkAllReadAsync();
+
+    event Action? Changed;
 }
 
 public class NotificationService : INotificationService
 {
     private readonly HttpClient _httpClient;
+
+    public event Action? Changed;
 
     public NotificationService([FromKeyedServices("ApiHttpClient")] HttpClient httpClient)
     {
@@ -40,11 +44,13 @@ public class NotificationService : INotificationService
     {
         var response = await _httpClient.PutAsJsonAsync($"/api/notifications/{notificationId}/read", new { });
         await ApiErrors.EnsureSuccessAsync(response, "Could not mark the notification as read.");
+        Changed?.Invoke();
     }
 
     public async Task MarkAllReadAsync()
     {
         var response = await _httpClient.PutAsJsonAsync("/api/notifications/read-all", new { });
         await ApiErrors.EnsureSuccessAsync(response, "Could not mark the notifications as read.");
+        Changed?.Invoke();
     }
 }

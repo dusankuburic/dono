@@ -1,7 +1,7 @@
 @page "/notifications"
 @inject INotificationService NotificationService
 @inject NavigationManager Navigation
-@inject ISnackbar Snackbar
+@inject IBuildingSelectionService BuildingSelection
 
 <PageTitle>Notifications</PageTitle>
 
@@ -83,6 +83,11 @@ else
 
     private async Task Open(NotificationInfo notification)
     {
+        if (_busy)
+        {
+            return;
+        }
+
         if (!notification.IsRead)
         {
             _busy = true;
@@ -98,7 +103,6 @@ else
             catch (Exception ex)
             {
                 _error = ex.Message;
-                _busy = false;
                 return;
             }
             finally
@@ -107,10 +111,20 @@ else
             }
         }
 
-        if (!string.IsNullOrEmpty(notification.Link))
+        if (string.IsNullOrEmpty(notification.Link))
         {
-            Navigation.NavigateTo(notification.Link);
+            return;
         }
+
+        var current = await BuildingSelection.GetSelectedBuildingIdAsync();
+        var otherBuilding = !string.IsNullOrWhiteSpace(notification.BuildingId)
+                            && !string.Equals(notification.BuildingId, current, StringComparison.Ordinal);
+        if (otherBuilding)
+        {
+            await BuildingSelection.SetSelectedBuildingIdAsync(notification.BuildingId!);
+        }
+
+        Navigation.NavigateTo(notification.Link, otherBuilding);
     }
 
     private async Task MarkAllRead()

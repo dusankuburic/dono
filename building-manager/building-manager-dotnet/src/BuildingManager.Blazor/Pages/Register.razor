@@ -2,39 +2,46 @@
 @inject IAuthService AuthService
 @inject NavigationManager Navigation
 
-<PageTitle>Register</PageTitle>
+<PageTitle>Create an account</PageTitle>
 
 <MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="mt-16">
     <MudPaper Class="pa-6" Elevation="4">
         <MudStack Spacing="4" AlignItems="AlignItems.Center">
             <MudText Typo="Typo.h5" Align="Align.Center">Create an account</MudText>
 
-            <MudTextField @bind-Value="_displayName" Label="Full name" Required="true"
-                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Person" />
-            <MudTextField @bind-Value="_email" Label="Email" Required="true"
-                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Email" />
-            <MudSelect T="UserRole" @bind-Value="_role" Label="I am a..." Variant="Variant.Text" Margin="Margin.Dense"
-                       Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Badge">
-                <MudSelectItem Value="UserRole.Owner">Owner</MudSelectItem>
-                <MudSelectItem Value="UserRole.Tenant">Tenant</MudSelectItem>
-                <MudSelectItem Value="UserRole.Manager">Building manager</MudSelectItem>
-                <MudSelectItem Value="UserRole.SubstituteManager">Substitute manager</MudSelectItem>
-            </MudSelect>
-            <MudTextField @bind-Value="_password" Label="Password (min. 8 characters)" InputType="InputType.Password" Required="true"
-                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Lock" />
-            <MudTextField @bind-Value="_confirmPassword" Label="Confirm password" InputType="InputType.Password" Required="true"
-                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Lock"
-                          Error="@(_password != _confirmPassword)" ErrorText="Passwords do not match" />
+            <form @onsubmit="SubmitRegister" @onsubmit:preventDefault>
+                <MudStack Spacing="4">
+                    <MudTextField @bind-Value="_displayName" Label="Full name" Required="true" Immediate="true"
+                                  MaxLength="200"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Person" />
+                    <MudTextField @bind-Value="_email" Label="Email" Required="true" Immediate="true"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Email" />
+                    <MudSelect T="UserRole" @bind-Value="_role" Label="I am a..." Variant="Variant.Text" Margin="Margin.Dense"
+                               Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Badge">
+                        <MudSelectItem Value="UserRole.Owner">Owner</MudSelectItem>
+                        <MudSelectItem Value="UserRole.Tenant">Tenant</MudSelectItem>
+                        <MudSelectItem Value="UserRole.Manager">Building manager</MudSelectItem>
+                        <MudSelectItem Value="UserRole.SubstituteManager">Substitute manager</MudSelectItem>
+                    </MudSelect>
+                    <MudTextField @bind-Value="_password" Label="Password (min. 8 characters)" InputType="InputType.Password" Required="true"
+                                  Immediate="true"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Lock" />
+                    <MudTextField @bind-Value="_confirmPassword" Label="Confirm password" InputType="InputType.Password" Required="true"
+                                  Immediate="true"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Lock"
+                                  Error="@(!string.IsNullOrEmpty(_confirmPassword) && _password != _confirmPassword)" ErrorText="Passwords do not match" />
 
-            @if (_error is not null)
-            {
-                <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
-            }
+                    @if (_error is not null)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
+                    }
 
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Size="Size.Large"
-                       OnClick="SubmitRegister" Disabled="@_busy">
-                @(_busy ? "Creating account..." : "Create account")
-            </MudButton>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Size="Size.Large"
+                               ButtonType="ButtonType.Submit" Disabled="@_busy">
+                        @(_busy ? "Creating account..." : "Create account")
+                    </MudButton>
+                </MudStack>
+            </form>
 
             <MudText Typo="Typo.body2">
                 Already registered? <MudLink Href="/login">Sign in</MudLink>
@@ -73,9 +80,7 @@
         }
         catch (Exception ex)
         {
-            _error = ex.Message.Contains("409")
-                ? "An account with this email already exists."
-                : $"Could not register: {ex.Message}";
+            _error = ex.Message;
         }
         finally
         {

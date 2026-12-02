@@ -553,7 +553,7 @@ else
         try
         {
             var email = _grantEmail.Trim();
-            await BuildingService.GrantAccessAsync(BuildingId, email);
+            await BuildingService.GrantAccessAsync(BuildingId, email, UserRole.Owner);
             _grantEmail = string.Empty;
             Snackbar.Add($"{email} can now access this building", Severity.Success);
             await LoadMembers();

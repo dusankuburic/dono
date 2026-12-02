@@ -49,7 +49,7 @@ public class AuthService : IAuthService
     {
         var response = await _httpClient.PostAsJsonAsync("/api/auth/login",
             new { Email = email, Password = password });
-        response.EnsureSuccessStatusCode();
+        await ApiErrors.EnsureSuccessAsync(response, "Could not sign in.");
 
         var auth = await response.Content.ReadFromJsonAsync<AuthResponse>()
             ?? throw new InvalidOperationException("The API returned an empty login response.");
@@ -62,7 +62,7 @@ public class AuthService : IAuthService
     {
         var response = await _httpClient.PostAsJsonAsync("/api/auth/register",
             new { Email = email, DisplayName = displayName, Password = password, Role = role });
-        response.EnsureSuccessStatusCode();
+        await ApiErrors.EnsureSuccessAsync(response, "Could not create the account.");
 
         var auth = await response.Content.ReadFromJsonAsync<AuthResponse>()
             ?? throw new InvalidOperationException("The API returned an empty registration response.");
@@ -135,16 +135,13 @@ public class AuthService : IAuthService
 
     public async Task LogoutAsync()
     {
-
         try
         {
-            var token = await _localStorage.GetItemAsync<string>(TokenStorageKey);
-            if (!string.IsNullOrWhiteSpace(token))
+            if (await SendLogoutAsync() is { IsSuccessStatusCode: false } response &&
+                response.StatusCode == System.Net.HttpStatusCode.Unauthorized &&
+                await TryRefreshAsync())
             {
-                var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout");
-                request.Headers.Authorization =
-                    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-                await _httpClient.SendAsync(request);
+                await SendLogoutAsync();
             }
         }
         catch
@@ -153,6 +150,20 @@ public class AuthService : IAuthService
         }
 
         await ClearTokensAsync();
+    }
+
+    private async Task<HttpResponseMessage?> SendLogoutAsync()
+    {
+        var token = await _localStorage.GetItemAsync<string>(TokenStorageKey);
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return null;
+        }
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout");
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return await _httpClient.SendAsync(request);
     }
 
     public async Task<string?> GetTokenAsync()
@@ -171,6 +182,7 @@ public class AuthService : IAuthService
         var response = await _httpClient.PostAsJsonAsync("/api/auth/reset-password",
             new { Email = email, ResetToken = resetToken, NewPassword = newPassword });
         await ApiErrors.EnsureSuccessAsync(response, "Could not reset the password.");
+        await ClearTokensAsync();
     }
 
     public async Task ChangePasswordAsync(string currentPassword, string newPassword)
@@ -214,10 +226,13 @@ public class AuthService : IAuthService
         await _stateProvider.NotifyLoggedInAsync(auth.Token);
     }
 
+    public const string SelectedBuildingStorageKey = "selected-building-id";
+
     private async Task ClearTokensAsync()
     {
         await _localStorage.RemoveItemAsync(TokenStorageKey);
         await _localStorage.RemoveItemAsync(RefreshTokenStorageKey);
+        await _localStorage.RemoveItemAsync(SelectedBuildingStorageKey);
         await _stateProvider.NotifyLoggedOutAsync();
     }
 }

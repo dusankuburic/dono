@@ -1,4 +1,5 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
 @inject IAuthService AuthService
@@ -15,28 +16,28 @@
         <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="@ToggleDrawer" />
         <MudText Typo="Typo.h5" Class="ml-3">Building Manager</MudText>
 
-        @if (_buildings.Count > 0)
-        {
-            <MudSelect T="string"
-                       Value="@_selectedBuildingId"
-                       ValueChanged="@OnBuildingChanged"
-                       Label="Building"
-                       Variant="Variant.Text"
-                       Dense="true"
-                       Class="ml-6"
-                       Style="max-width: 240px; padding-top: 4px;">
-                @foreach (var building in _buildings)
-                {
-                    <MudSelectItem Value="@building.Id">@building.Name</MudSelectItem>
-                }
-            </MudSelect>
-        }
-
-        <MudSpacer />
-
         <AuthorizeView>
             <Authorized>
-                <MudBadge Badge="@_unreadNotifications" Color="Color.Error" Max="9" Overlap="true"
+                @if (_buildings.Count > 0)
+                {
+                    <MudSelect T="string"
+                               Value="@_selectedBuildingId"
+                               ValueChanged="@OnBuildingChanged"
+                               Label="Building"
+                               Variant="Variant.Text"
+                               Dense="true"
+                               Class="ml-6"
+                               Style="max-width: 240px; padding-top: 4px;">
+                        @foreach (var building in _buildings)
+                        {
+                            <MudSelectItem Value="@building.Id">@building.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                }
+
+                <MudSpacer />
+
+                <MudBadge Content="@_unreadNotifications" Color="Color.Error" Max="9" Overlap="true"
                           Visible="@(_unreadNotifications > 0)" Class="mr-2">
                     <MudIconButton Icon="@Icons.Material.Filled.Notifications" Color="Color.Inherit"
                                    Title="Notifications" Href="/notifications" />
@@ -49,6 +50,7 @@
                                OnClick="Logout" />
             </Authorized>
             <NotAuthorized>
+                <MudSpacer />
                 <MudButton Variant="Variant.Outlined" Color="Color.Inherit" StartIcon="@Icons.Material.Filled.Login"
                            Href="/login">Sign in</MudButton>
             </NotAuthorized>
@@ -56,18 +58,22 @@
     </MudAppBar>
 
     <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="2">
-        <MudNavMenu>
-            <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Dashboard">Dashboard</MudNavLink>
-            <MudNavLink Href="/buildings" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Apartment">Buildings</MudNavLink>
-            <MudNavLink Href="/residents" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.People">Residents</MudNavLink>
-            <MudNavLink Href="/workorders" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Build">Work Orders</MudNavLink>
-            <MudNavLink Href="/keys" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.VpnKey">Keys</MudNavLink>
-            <MudNavLink Href="/finance" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.AttachMoney">Finance</MudNavLink>
-            <MudNavLink Href="/deadlines" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.EventAvailable">Deadlines</MudNavLink>
-            <MudNavLink Href="/assemblies" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.HowToVote">Assemblies</MudNavLink>
-            <MudNavLink Href="/announcements" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Campaign">Announcements</MudNavLink>
-            <MudNavLink Href="/documents" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.FolderOpen">Documents</MudNavLink>
-        </MudNavMenu>
+        <AuthorizeView>
+            <Authorized>
+                <MudNavMenu>
+                    <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Dashboard">Dashboard</MudNavLink>
+                    <MudNavLink Href="/buildings" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Apartment">Buildings</MudNavLink>
+                    <MudNavLink Href="/residents" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.People">Residents</MudNavLink>
+                    <MudNavLink Href="/workorders" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Build">Work Orders</MudNavLink>
+                    <MudNavLink Href="/keys" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.VpnKey">Keys</MudNavLink>
+                    <MudNavLink Href="/finance" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.AttachMoney">Finance</MudNavLink>
+                    <MudNavLink Href="/deadlines" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.EventAvailable">Deadlines</MudNavLink>
+                    <MudNavLink Href="/assemblies" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.HowToVote">Assemblies</MudNavLink>
+                    <MudNavLink Href="/announcements" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Campaign">Announcements</MudNavLink>
+                    <MudNavLink Href="/documents" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.FolderOpen">Documents</MudNavLink>
+                </MudNavMenu>
+            </Authorized>
+        </AuthorizeView>
     </MudDrawer>
 
     <MudMainContent Class="pt-16 px-4">
@@ -88,14 +94,13 @@
 
     protected override async Task OnInitializedAsync()
     {
-        try
-        {
-            _buildings = await BuildingService.GetBuildingsAsync();
-            _selectedBuildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
-        }
-        catch
-        {
+        NotificationService.Changed += OnNotificationsChanged;
+        BuildingService.BuildingsChanged += OnBuildingsChanged;
 
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true)
+        {
+            await LoadBuildingsAsync();
         }
 
         _notificationTimer = new PeriodicTimer(TimeSpan.FromMinutes(1));
@@ -111,11 +116,44 @@
         }
     }
 
+    private async Task LoadBuildingsAsync()
+    {
+        try
+        {
+            _buildings = await BuildingService.GetBuildingsAsync();
+            _selectedBuildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+        }
+        catch
+        {
+
+        }
+    }
+
+    private void OnNotificationsChanged() => _ = RefreshUnreadCountAsync();
+
+    private void OnBuildingsChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadBuildingsAsync();
+        StateHasChanged();
+    });
+
     private async Task PollNotificationsAsync()
     {
         await RefreshUnreadCountAsync();
-        while (_notificationTimer is not null && await _notificationTimer.WaitForNextTickAsync())
+        while (_notificationTimer is { } timer)
         {
+            try
+            {
+                if (!await timer.WaitForNextTickAsync())
+                {
+                    break;
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+
             await RefreshUnreadCountAsync();
         }
     }
@@ -156,17 +194,30 @@
 
         await BuildingSelection.SetSelectedBuildingIdAsync(buildingId);
 
-        Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+        var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+        var target = path.StartsWith("buildings/", StringComparison.Ordinal) && !path.Contains("/assemblies/", StringComparison.Ordinal)
+            ? $"buildings/{Uri.EscapeDataString(buildingId)}"
+            : path.Contains("/assemblies/", StringComparison.Ordinal) ? "assemblies" : path;
+        Navigation.NavigateTo("/" + target, forceLoad: true);
     }
 
     private async Task Logout()
     {
         await AuthService.LogoutAsync();
+        _buildings = new();
         Navigation.NavigateTo("login", forceLoad: true);
     }
 
     private void ToggleDrawer()
     {
         _drawerOpen = !_drawerOpen;
+    }
+
+    public void Dispose()
+    {
+        NotificationService.Changed -= OnNotificationsChanged;
+        BuildingService.BuildingsChanged -= OnBuildingsChanged;
+        _notificationTimer?.Dispose();
+        _notificationTimer = null;
     }
 }

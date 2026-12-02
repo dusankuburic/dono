@@ -2,7 +2,7 @@
 @inject IAuthService AuthService
 @inject NavigationManager Navigation
 
-<PageTitle>Login</PageTitle>
+<PageTitle>Sign in</PageTitle>
 
 <MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="mt-16">
     <MudPaper Class="pa-6" Elevation="4">
@@ -10,24 +10,28 @@
             <MudIcon Icon="@Icons.Material.Filled.Apartment" Size="Size.Large" Color="Color.Primary" />
             <MudText Typo="Typo.h5" Align="Align.Center">Building Manager</MudText>
 
-            <MudTextField @bind-Value="_email" Label="Email" Required="true"
-                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Email"
-                          ImmediateError="true" ErrorText="Email is required"
-                          Error="@(_showErrors && string.IsNullOrWhiteSpace(_email))" />
-            <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Required="true"
-                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Lock"
-                          ImmediateError="true" ErrorText="Password is required"
-                          Error="@(_showErrors && string.IsNullOrWhiteSpace(_password))" />
+            <form @onsubmit="SubmitLogin" @onsubmit:preventDefault>
+                <MudStack Spacing="4">
+                    <MudTextField @bind-Value="_email" Label="Email" Required="true" Immediate="true"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Email"
+                                  ErrorText="Email is required"
+                                  Error="@(_showErrors && string.IsNullOrWhiteSpace(_email))" />
+                    <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Required="true" Immediate="true"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Lock"
+                                  ErrorText="Password is required"
+                                  Error="@(_showErrors && string.IsNullOrWhiteSpace(_password))" />
 
-            @if (_error is not null)
-            {
-                <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
-            }
+                    @if (_error is not null)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
+                    }
 
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Size="Size.Large"
-                       OnClick="SubmitLogin" Disabled="@_busy">
-                @(_busy ? "Signing in..." : "Sign in")
-            </MudButton>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Size="Size.Large"
+                               ButtonType="ButtonType.Submit" Disabled="@_busy">
+                        @(_busy ? "Signing in..." : "Sign in")
+                    </MudButton>
+                </MudStack>
+            </form>
 
             <MudText Typo="Typo.body2">
                 <MudLink Href="/forgot-password">Forgot password?</MudLink>
@@ -40,6 +44,9 @@
 </MudContainer>
 
 @code {
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
     private string _email = string.Empty;
     private string _password = string.Empty;
     private string? _error;
@@ -59,13 +66,11 @@
         try
         {
             await AuthService.LoginAsync(_email.Trim(), _password);
-            Navigation.NavigateTo("/", forceLoad: true);
+            Navigation.NavigateTo(ReturnUrl is { Length: > 1 } url && url.StartsWith('/') && !url.StartsWith("//") ? url : "/", forceLoad: true);
         }
         catch (Exception ex)
         {
-            _error = ex.Message.Contains("401")
-                ? "Email or password is incorrect."
-                : $"Could not sign in: {ex.Message}";
+            _error = ex.Message;
         }
         finally
         {

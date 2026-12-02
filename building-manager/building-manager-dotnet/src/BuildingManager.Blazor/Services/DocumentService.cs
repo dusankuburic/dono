@@ -53,9 +53,12 @@ public class DocumentService : IDocumentService
         DocumentAccessLevel accessLevel, string? description)
     {
         await using var stream = file.OpenReadStream(BuildingDocumentLimits.MaxDocumentSizeBytes);
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer);
+
         using var content = new MultipartFormDataContent
         {
-            { new StreamContent(stream), "file", file.Name },
+            { new ByteArrayContent(buffer.ToArray()), "file", file.Name },
             { new StringContent(folder.ToString()), "folder" },
             { new StringContent(accessLevel.ToString()), "accessLevel" }
         };

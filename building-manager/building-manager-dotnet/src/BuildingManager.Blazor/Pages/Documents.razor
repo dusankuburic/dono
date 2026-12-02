@@ -9,16 +9,23 @@
 
 <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4">
     <MudText Typo="Typo.h3">Documents</MudText>
-    @if (_canManage && _buildingId is not null)
+    @if (_canManage && _documents is not null)
     {
-        <MudText Typo="Typo.caption">@DocumentLabels.Size(_documents?.Sum(d => d.SizeBytes) ?? 0) of 1 GB used</MudText>
+        <MudText Typo="Typo.caption">@DocumentLabels.Size(_documents.Sum(d => d.SizeBytes)) of 1 GB used</MudText>
     }
 </MudStack>
 
 @if (_noBuildings)
 {
     <MudAlert Severity="Severity.Info">
-        No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.
+        @if (_canManage)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
     </MudAlert>
 }
 else if (_error is not null && _documents is null)
@@ -35,12 +42,13 @@ else
     {
         <MudPaper Class="pa-4 mb-4" Elevation="2">
             <MudText Typo="Typo.h6" Class="mb-2">Upload a document</MudText>
-            <MudGrid AlignItems="Center">
+            <MudGrid Class="align-center">
                 <MudItem xs="12" md="4">
-                    <MudFileUpload T="IBrowserFile" Class="d-block" @bind-Value="_file"
+                    <MudFileUpload T="IBrowserFile" Class="d-block" @bind-Files="_file"
                                    Accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic">
                         <ButtonTemplate>
-                            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.AttachFile" FullWidth="true">
+                            <MudButton HtmlTag="label" For="@context" Variant="Variant.Outlined"
+                                       StartIcon="@Icons.Material.Filled.AttachFile" FullWidth="true">
                                 @(_file is null ? "Choose a file (PDF or image)" : _file.Name)
                             </MudButton>
                         </ButtonTemplate>
@@ -63,7 +71,7 @@ else
                     </MudSelect>
                 </MudItem>
                 <MudItem xs="12" md="2">
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@_busy" OnClick="Upload">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || _file is null)" OnClick="Upload">
                         Upload
                     </MudButton>
                 </MudItem>
@@ -93,7 +101,9 @@ else
                 <MudSelectItem Value="@value">@DocumentLabels.Folder(folder).Text</MudSelectItem>
             }
         </MudSelect>
-        <MudText Typo="Typo.body2">@FilteredDocuments.Count documents</MudText>
+        <MudTextField T="string" @bind-Value="_search" Label="Search" Immediate="true" Clearable="true" Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search" Style="max-width: 280px;" Placeholder="Name or description" />
+        <MudText Typo="Typo.body2">@FilteredDocuments.Count @(FilteredDocuments.Count == 1 ? "document" : "documents")</MudText>
     </MudStack>
 
     <MudTable Items="@FilteredDocuments" Dense="true" Hover="true" Breakpoint="Breakpoint.Sm" Loading="@_busy">
@@ -142,8 +152,10 @@ else
             </MudTd>
         </RowTemplate>
         <NoRecordsContent>
-            <MudTd Colspan="@(_canManage ? 6 : 5)" Class="pa-4" Align="Align.Center">
-                No documents@( _filter is null ? "" : " in this folder") yet.
+            <MudTd Colspan="@(_canManage ? 6 : 5)" Class="pa-4" Style="text-align: center;">
+                @(_documents.Count == 0
+                    ? "No documents yet."
+                    : "No documents match this filter.")
             </MudTd>
         </NoRecordsContent>
     </MudTable>
@@ -163,6 +175,7 @@ else
     private bool _busy;
 
     private DocumentFolder? _filter;
+    private string? _search;
 
     private IBrowserFile? _file;
     private DocumentFolder _folder = DocumentFolder.Other;
@@ -173,10 +186,25 @@ else
     [CascadingParameter]
     private Task<AuthenticationState>? AuthState { get; set; }
 
-    private List<DocumentInfo> FilteredDocuments =>
-        _documents is null ? new() : _filter is { } folder
-            ? _documents.Where(d => d.Folder == folder).ToList()
-            : _documents;
+    private List<DocumentInfo> FilteredDocuments
+    {
+        get
+        {
+            if (_documents is null)
+                return new();
+
+            var documents = _filter is { } folder ? _documents.Where(d => d.Folder == folder) : _documents;
+            var search = _search?.Trim();
+            if (!string.IsNullOrEmpty(search))
+            {
+                documents = documents.Where(d =>
+                    d.FileName.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                    (d.Description?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false));
+            }
+
+            return documents.ToList();
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -185,14 +213,22 @@ else
             _canManage = UserRoles.CanManage((await AuthState).User);
         }
 
-        _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
-        if (_buildingId is null)
+        try
         {
-            _noBuildings = true;
-            return;
-        }
+            _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            if (_buildingId is null)
+            {
+                _noBuildings = true;
+                return;
+            }
 
-        await Reload();
+            await Reload();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _documents = new List<DocumentInfo>();
+        }
     }
 
     private static string LocalDate(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd");
@@ -218,11 +254,12 @@ else
             return;
         }
 
+        var fileName = _file.Name;
         _busy = true;
         try
         {
             await DocumentService.UploadAsync(_buildingId!, _file, _folder, _access, _description);
-            Snackbar.Add($"Uploaded {_file.Name}", Severity.Success);
+            Snackbar.Add($"Uploaded {fileName}", Severity.Success);
             _file = null;
             _description = null;
             await Reload();
@@ -244,8 +281,7 @@ else
         try
         {
             var file = await DocumentService.DownloadAsync(_buildingId!, document.Id);
-            await JS.InvokeVoidAsync("saveFile", file.FileName, file.ContentType,
-                Convert.ToBase64String(file.Content));
+            await JS.SaveAsync(file);
         }
         catch (Exception ex)
         {

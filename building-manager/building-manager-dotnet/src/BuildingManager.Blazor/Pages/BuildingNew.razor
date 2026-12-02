@@ -3,61 +3,87 @@
 @inject IBuildingSelectionService BuildingSelection
 @inject NavigationManager Navigation
 
+<PageTitle>Add a building</PageTitle>
+
 <MudText Typo="Typo.h4" Class="mb-4">Add New Building</MudText>
 
-<MudPaper Class="pa-4" Elevation="2">
-    <EditForm Model="@_building" OnValidSubmit="HandleSubmit">
-        <MudGrid>
-            <MudItem xs="12" md="6">
-                <MudTextField @bind-Value="_building.Name" Label="Building Name" Required="true" />
-            </MudItem>
-            <MudItem xs="12" md="6">
-                <MudTextField @bind-Value="_building.City" Label="City" Required="true" />
-            </MudItem>
-            <MudItem xs="12" md="6">
-                <MudTextField @bind-Value="_building.Street" Label="Street" Required="true" />
-            </MudItem>
-            <MudItem xs="12" md="6">
-                <MudTextField @bind-Value="_building.StreetNumber" Label="Street Number" Required="true" />
-            </MudItem>
-            <MudItem xs="12" md="4">
-                <MudTextField @bind-Value="_building.PostalCode" Label="Postal Code" />
-            </MudItem>
-            <MudItem xs="12" md="4">
-                <MudNumericField @bind-Value="_building.TotalFloors" Label="Total Floors" Min="1" />
-            </MudItem>
-            <MudItem xs="12" md="4">
-                <MudNumericField @bind-Value="_building.YearBuilt" Label="Year Built" Min="1800" Max="2100" />
-            </MudItem>
-            <MudItem xs="12" md="6">
-                <MudNumericField @bind-Value="_building.TotalAreaM2" Label="Total Area (m²)" Min="0" />
-            </MudItem>
-            <MudItem xs="12" md="3">
-                <MudSwitch @bind-Checked="_building.HasElevator" Label="Has Elevator" T="bool" />
-            </MudItem>
-            <MudItem xs="12" md="3">
-                <MudSwitch @bind-Checked="_building.HasParking" Label="Has Parking" T="bool" />
-            </MudItem>
-            @if (_error is not null)
-            {
-                <MudItem xs="12">
-                    <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
+@if (!_canManage)
+{
+    <MudAlert Severity="Severity.Info">Only building managers can add buildings.</MudAlert>
+}
+else
+{
+    <MudPaper Class="pa-4" Elevation="2">
+        <EditForm Model="@_building" OnValidSubmit="HandleSubmit">
+            <DataAnnotationsValidator />
+            <MudGrid>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_building.Name" Label="Building Name" Required="true" Immediate="true"
+                                  MaxLength="200" For="() => _building.Name" />
                 </MudItem>
-            }
-            <MudItem xs="12">
-                <MudStack Row="true" Spacing="2">
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" ButtonType="ButtonType.Submit" Disabled="@_busy">Save</MudButton>
-                    <MudButton Variant="Variant.Outlined" OnClick="Cancel">Cancel</MudButton>
-                </MudStack>
-            </MudItem>
-        </MudGrid>
-    </EditForm>
-</MudPaper>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_building.City" Label="City" Required="true" Immediate="true"
+                                  MaxLength="100" For="() => _building.City" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_building.Street" Label="Street" Required="true" Immediate="true"
+                                  MaxLength="200" For="() => _building.Street" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_building.StreetNumber" Label="Street Number" Required="true" Immediate="true"
+                                  MaxLength="20" For="() => _building.StreetNumber" />
+                </MudItem>
+                <MudItem xs="12" md="4">
+                    <MudTextField @bind-Value="_building.PostalCode" Label="Postal Code" MaxLength="20" />
+                </MudItem>
+                <MudItem xs="12" md="4">
+                    <MudNumericField @bind-Value="_building.TotalFloors" Label="Total Floors" Min="1" Max="200" />
+                </MudItem>
+                <MudItem xs="12" md="4">
+                    <MudNumericField @bind-Value="_building.YearBuilt" Label="Year Built" Min="1700" Max="2100" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudNumericField @bind-Value="_building.TotalAreaM2" Label="Total Area (m²)" Min="0" />
+                </MudItem>
+                <MudItem xs="12" md="3">
+                    <MudSwitch @bind-Checked="_building.HasElevator" Label="Has Elevator" T="bool" />
+                </MudItem>
+                <MudItem xs="12" md="3">
+                    <MudSwitch @bind-Checked="_building.HasParking" Label="Has Parking" T="bool" />
+                </MudItem>
+                @if (_error is not null)
+                {
+                    <MudItem xs="12">
+                        <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
+                    </MudItem>
+                }
+                <MudItem xs="12">
+                    <MudStack Row="true" Spacing="2">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" ButtonType="ButtonType.Submit" Disabled="@_busy">Save</MudButton>
+                        <MudButton Variant="Variant.Outlined" OnClick="Cancel" Disabled="@_busy">Cancel</MudButton>
+                    </MudStack>
+                </MudItem>
+            </MudGrid>
+        </EditForm>
+    </MudPaper>
+}
 
 @code {
     private BuildingViewModel _building = new();
     private string? _error;
     private bool _busy;
+    private bool _canManage;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthState { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is not null)
+        {
+            _canManage = UserRoles.CanManage((await AuthState).User);
+        }
+    }
 
     private async Task HandleSubmit()
     {
@@ -66,10 +92,6 @@
         try
         {
             await CreateBuilding();
-        }
-        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Forbidden)
-        {
-            _error = "Only managers and administrators can create buildings.";
         }
         catch (Exception ex)
         {
@@ -86,11 +108,11 @@
         var buildingId = Guid.NewGuid().ToString();
         var info = new BuildingInfoRequest
         {
-            Name = _building.Name,
-            Street = _building.Street,
-            StreetNumber = _building.StreetNumber,
-            City = _building.City,
-            PostalCode = _building.PostalCode,
+            Name = _building.Name.Trim(),
+            Street = _building.Street.Trim(),
+            StreetNumber = _building.StreetNumber.Trim(),
+            City = _building.City.Trim(),
+            PostalCode = string.IsNullOrWhiteSpace(_building.PostalCode) ? null : _building.PostalCode.Trim(),
             YearBuilt = _building.YearBuilt,
             TotalFloors = _building.TotalFloors ?? 1,
             HasElevator = _building.HasElevator,
@@ -100,7 +122,7 @@
 
         await BuildingService.InitializeBuildingAsync(buildingId, info);
         await BuildingSelection.SetSelectedBuildingIdAsync(buildingId);
-        Navigation.NavigateTo("/buildings");
+        Navigation.NavigateTo($"/buildings/{Uri.EscapeDataString(buildingId)}", forceLoad: true);
     }
 
     private void Cancel()
@@ -110,15 +132,32 @@
 
     private class BuildingViewModel
     {
+        [Required, MaxLength(200)]
         public string Name { get; set; } = "";
+
+        [Required, MaxLength(200)]
         public string Street { get; set; } = "";
+
+        [Required, MaxLength(20)]
         public string StreetNumber { get; set; } = "";
+
+        [Required, MaxLength(100)]
         public string City { get; set; } = "";
+
+        [MaxLength(20)]
         public string? PostalCode { get; set; }
+
+        [Range(1700, 2100)]
         public int? YearBuilt { get; set; }
+
+        [Range(1, 200)]
         public int? TotalFloors { get; set; } = 1;
+
         public bool HasElevator { get; set; }
+
         public bool HasParking { get; set; }
+
+        [Range(0, 1_000_000)]
         public decimal? TotalAreaM2 { get; set; }
     }
 }
