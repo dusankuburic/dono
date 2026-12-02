@@ -1,390 +1,107 @@
-# Building Manager - .NET Architecture
+# Building Manager — .NET Architecture
 
-**Technology Stack:** C# / .NET 8 / Orleans / Blazor Hybrid / Azure
+**Technology Stack:** .NET 8 · ASP.NET Core · Microsoft Orleans 8 · Blazor WebAssembly + MudBlazor · PostgreSQL · Azure Blob Storage
 
-> **Status:** this is the original design. As implemented, the API hosts the
-> Orleans silo in-process (there is no separate `Orleans.Silo` project), the
-> client is Blazor WebAssembly calling the REST API, and there is no Redis,
-> SQLite offline sync or Orleans streams yet. Hosting is Azure Container Apps
-> + PostgreSQL Flexible Server + Static Web Apps (`infra/azure/main.bicep`).
-> See README.md for how to run and deploy it.
+This document describes the architecture as implemented in `building-manager-dotnet/`.
 
 ---
 
-## Architecture Overview
+## System Overview
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              CLIENT LAYER                                    │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│   ┌─────────────────────────────────────────────────────────────────────┐   │
-│   │                    Blazor Hybrid (MAUI)                             │   │
-│   │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐                 │   │
-│   │  │   Android   │  │    iOS      │  │   Windows   │                 │   │
-│   │  └─────────────┘  └─────────────┘  └─────────────┘                 │   │
-│   │                                                                      │   │
-│   │  ┌──────────────────────────────────────────────────────────────┐   │   │
-│   │  │           Shared Blazor Web UI (Razor Components)            │   │   │
-│   │  │   - Dashboard, Residents, Keys, Work Orders, Finance, etc.   │   │   │
-│   │  └──────────────────────────────────────────────────────────────┘   │   │
-│   │                                                                      │   │
-│   │  ┌──────────────────────────────────────────────────────────────┐   │   │
-│   │  │           Local State (SQLite) + Sync Engine                  │   │   │
-│   │  └──────────────────────────────────────────────────────────────┘   │   │
-│   └─────────────────────────────────────────────────────────────────────┘   │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                     │
-                                     │ Orleans Client
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          BLAZOR WEBASSEMBLY                             │
+│            src/BuildingManager.Blazor (MudBlazor 6.11 SPA)              │
+│   Dashboard · Buildings · Residents · Keys · Work Orders · Finance      │
+│   Deadlines · Assemblies · Announcements · Documents · Notifications    │
+└────────────────────────────────────┬────────────────────────────────────┘
+                                     │ HTTPS / REST + Bearer JWT
                                      ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           ORLEANS SILO CLUSTER                               │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│   ┌─────────────────────────────────────────────────────────────────────┐   │
-│   │                        GRAIN ACTORS                                  │   │
-│   │                                                                      │   │
-│   │   ┌──────────────┐  ┌──────────────┐  ┌──────────────┐             │   │
-│   │   │ BuildingGrain│  │  UserGrain   │  │DeadlineGrain │   ...       │   │
-│   │   │   (per bldg) │  │  (per user)  │  │ (per bldg)   │             │   │
-│   │   └──────────────┘  └──────────────┘  └──────────────┘             │   │
-│   │                                                                      │   │
-│   │   State persisted to: PostgreSQL + Azure Blob Storage               │   │
-│   └─────────────────────────────────────────────────────────────────────┘   │
-│                                                                              │
-│   ┌─────────────────────────────────────────────────────────────────────┐   │
-│   │                      STREAMING / STREAMS                             │   │
-│   │   - Real-time updates to connected clients                          │   │
-│   │   - Event notifications (work orders, announcements)                │   │
-│   └─────────────────────────────────────────────────────────────────────┘   │
-│                                                                              │
-│   ┌─────────────────────────────────────────────────────────────────────┐   │
-│   │                     REMINDERS / TIMERS                               │   │
-│   │   - Deadline reminders                                              │   │
-│   │   - Key return overdue alerts                                       │   │
-│   │   - 48-hour emergency tracking                                      │   │
-│   └─────────────────────────────────────────────────────────────────────┘   │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                     │
-                                     ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                            DATA LAYER                                        │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│   ┌──────────────┐  ┌──────────────┐  ┌──────────────┐                     │
-│   │ Azure SQL    │  │ Azure Redis  │  │Azure Blob    │                     │
-│   │ PostgreSQL   │  │   Cache      │  │ Storage      │                     │
-│   └──────────────┘  └──────────────┘  └──────────────┘                     │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    ASP.NET CORE API + ORLEANS 8 SILO                    │
+│                       src/BuildingManager.Api                           │
+│                                                                         │
+│   Controllers: Auth · Buildings · Assemblies · Deadlines ·              │
+│                Documents · Notifications                                │
+│   Authorization: JWT + Session Grain (fail-closed) ·                    │
+│                  BuildingAccess · ManageOnly · ManagerRole              │
+│   Reports: QuestPDF (assembly notice/minutes, fee status) ·             │
+│            ClosedXML (fee status Excel)                                 │
+│   Outbound: ACS Email / SMS (dev-logging in Development, unconfigured   │
+│             no-op otherwise) · opt-in NotificationEmailSender           │
+│                                                                         │
+│   ┌─────────────────────────────────────────────────────────────────┐   │
+│   │                   CO-HOSTED ORLEANS 8 GRAINS                    │   │
+│   │                                                                 │   │
+│   │   IBuildingRegistryGrain ("global")                             │   │
+│   │   IBuildingGrain         ("{buildingId}")                       │   │
+│   │   IBuildingAccessGrain   ("{buildingId}")                       │   │
+│   │   IFinanceGrain          ("{buildingId}|{yyyy-MM}")             │   │
+│   │   IAssemblyRegistryGrain ("{buildingId}")                       │   │
+│   │   IAssemblyGrain         ("{buildingId}|{assemblyId}")          │   │
+│   │   IUserGrain             ("{email}")                            │   │
+│   │   IUserSessionGrain      ("{sessionId}")                        │   │
+│   │   INotificationGrain     ("{email}")                            │   │
+│   │   ISchedulerGrain        ("global", 5-min Orleans Reminder)     │   │
+│   └─────────────────────────────────────────────────────────────────┘   │
+└───────────────┬─────────────────────────────────────────┬───────────────┘
+                │ ADO.NET (Npgsql)                        │ Azure.Storage.Blobs
+                ▼                                         ▼
+┌───────────────────────────────┐         ┌───────────────────────────────┐
+│          POSTGRESQL           │         │      AZURE BLOB STORAGE       │
+│  Orleans membership, grain    │         │  Building documents (PDF /    │
+│  storage ("buildingStorage"), │         │  images, 25 MB/file,          │
+│  and reminders                │         │  1 GB/building; Azurite dev)  │
+└───────────────────────────────┘         └───────────────────────────────┘
 ```
 
 ---
 
-## Project Structure
+## Solution Projects
 
-```
-building-manager-dotnet/
-├── BuildingManager.sln
-│
-├── src/
-│   ├── BuildingManager.Core/                    # Domain layer
-│   │   ├── Entities/                            # Domain entities
-│   │   ├── Events/                              # Domain events
-│   │   ├── Services/                            # Domain services
-│   │   ├── ValueObjects/                        # Value objects
-│   │   └── Exceptions/                          # Domain exceptions
-│   │
-│   ├── BuildingManager.Infrastructure/          # Infrastructure layer
-│   │   ├── Data/                                # EF Core DbContext
-│   │   ├── Repositories/                        # Repository implementations
-│   │   ├── Services/                            # External services
-│   │   └── Migrations/                          # DB migrations
-│   │
-│   ├── BuildingManager.Orleans.Interfaces/      # Grain interfaces
-│   │   ├── IBuildingGrain.cs                    # Building actor
-│   │   ├── IUserGrain.cs                        # User actor
-│   │   ├── INotificationGrain.cs                # Notification actor
-│   │   └── IDeadlineGrain.cs                    # Deadline actor
-│   │
-│   ├── BuildingManager.Orleans.Grains/          # Grain implementations
-│   │   ├── BuildingGrain.cs
-│   │   ├── UserGrain.cs
-│   │   └── State/                               # Grain state classes
-│   │
-│   ├── BuildingManager.Orleans.Silo/            # Orleans host
-│   │   ├── Program.cs
-│   │   ├── SiloHostBuilderExtensions.cs
-│   │   └── appsettings.json
-│   │
-│   ├── BuildingManager.Blazor/                  # Shared Blazor UI
-│   │   ├── Components/                          # Reusable components
-│   │   ├── Pages/                               # Page components
-│   │   ├── Services/                            # Client services
-│   │   └── Shared/                              # Layout, nav, etc.
-│   │
-│   ├── BuildingManager.Blazor.Mobile/           # MAUI hybrid wrapper
-│   │   ├── MainPage.xaml                        # WebView host
-│   │   ├── Platforms/                           # Platform-specific
-│   │   └── Resources/
-│   │
-│   └── BuildingManager.Api/                     # REST API (optional)
-│       ├── Controllers/
-│       └── Program.cs
-│
-├── tests/
-│   ├── BuildingManager.Tests/                   # Unit tests
-│   └── BuildingManager.IntegrationTests/        # Integration tests
-│
-└── infra/
-    └── azure/                                   # Azure deployment
-        ├── main.bicep
-        └── parameters.json
-```
+| Project | Role |
+|---|---|
+| `src/BuildingManager.Core` | Shared enums (`BuildingRole`, `UserRole`, `WorkOrderStatus`, `AssemblyStatus`, etc.), pure domain rules (`AssemblyRules`), UTC helpers (`UtcDateTime`), PBKDF2 password hashing. (Contains legacy unused `Entities/` from an earlier design.) |
+| `src/BuildingManager.Infrastructure` | Azure Blob Storage implementation (`AzureBlobDocumentStorage`) behind `IBuildingDocumentStorage`. |
+| `src/BuildingManager.Orleans.Interfaces` | Grain interfaces, `[GenerateSerializer]` records/DTOs, and `INotificationEmailSender`. |
+| `src/BuildingManager.Orleans.Grains` | Grain implementations and persistent state classes (`State/BuildingGrainState.cs`, etc.). |
+| `src/BuildingManager.Api` | Co-hosted ASP.NET Core REST API + Orleans 8 silo, authorization handlers, PDF/Excel report generators, notification dispatcher, ACS Email/SMS senders, health checks, OpenTelemetry/Serilog. |
+| `src/BuildingManager.Blazor` | Blazor WebAssembly SPA with MudBlazor UI, JWT refresh handler (`AuthorizationMessageHandler`), per-building role service (`BuildingAccessService`), Blob file downloads. |
+| `src/BuildingManager.Blazor.Mobile` | Unwired MAUI wrapper stub (not included in `BuildingManager.sln`). |
+| `tests/BuildingManager.Tests` | xUnit tests covering domain rules, authorization policies/handlers, PDF/Excel reports, email opt-in, and in-process Orleans `TestCluster` integration tests (`ClusterFixture`). |
 
 ---
 
-## Orleans Grain Design
+## Grain Model & State Partitioning
 
-### Why Orleans?
-
-| Feature | Benefit for Building Manager |
-|---------|------------------------------|
-| Virtual Actors | Each building = independent grain, auto-scaled |
-| Persistence | State automatically persisted to PostgreSQL |
-| Reminders | Built-in timers for deadlines, overdue keys |
-| Streams | Real-time notifications to connected clients |
-| Distributed | Silo can scale across multiple Azure instances |
-
-### Key Grains
-
-```csharp
-// Building Grain - Core entity
-public interface IBuildingGrain : IGrainWithStringKey
-{
-    Task<BuildingState> GetStateAsync();
-    Task<Unit> GetUnitAsync(int unitNumber);
-    Task<Key> CheckoutKeyAsync(Guid keyId, KeyCheckout checkout);
-    Task<WorkOrder> CreateWorkOrderAsync(CreateWorkOrderRequest req);
-    Task RecordVoteAsync(Guid assemblyId, Guid itemId, Vote vote);
-    // ... 20+ methods
-}
-
-// User Grain - Session management
-public interface IUserGrain : IGrainWithStringKey
-{
-    Task<UserProfile> GetProfileAsync();
-    Task<IEnumerable<string>> GetAccessibleBuildingsAsync();
-}
-
-// Notification Grain - Push notifications
-public interface INotificationGrain : IGrainWithStringKey
-{
-    Task PushNotificationAsync(Notification notification);
-    Task SubscribeAsync(string connectionId);
-    Task UnsubscribeAsync(string connectionId);
-}
-
-// Deadline Grain - Legal compliance
-public interface IDeadlineGrain : IGrainWithStringKey
-{
-    Task<IEnumerable<Deadline>> GetUpcomingDeadlinesAsync();
-    Task RegisterReminderAsync(Deadline deadline);
-}
-```
+- **`IBuildingRegistryGrain` (`"global"`)**: index of initialized buildings for listing and scheduler sweeps.
+- **`IBuildingGrain` (`"{buildingId}"`)**: aggregate state for a building's metadata, units (shares ≤ 100%, case-insensitive unique numbers), active and moved-out residents (co-owner shares ≤ 100%, emergency contacts), keys and checkout history, work orders (yearly sequence `WO-YYYY-NNNN`, notes, assignment, costs, 48h emergency deadlines), announcements, document metadata, legal deadlines, and fee structures.
+- **`IFinanceGrain` (`"{buildingId}|{yyyy-MM}"`)**: monthly partitioned ledger storing payments received in that month, payments billed to that month, and expenses incurred in that month. `IBuildingGrain` fans out across `IFinanceGrain` instances to compute 12-month summaries and per-unit standings.
+- **`IAssemblyRegistryGrain` (`"{buildingId}"`)** & **`IAssemblyGrain` (`"{buildingId}|{assemblyId}"`)**: per-assembly lifecycle (Scheduled → NoticeSent → InProgress → Completed / Cancelled), snapshotted voting shares on start, attendance, per-item voting against present votes, and repeated-session chaining.
+- **`IUserGrain` (`"{email}"`)**: account credentials, account role, active session index, password reset tokens, and per-building membership roles (`Dictionary<string, BuildingRole>`).
+- **`IBuildingAccessGrain` (`"{buildingId}"`)**: reverse index of member emails for a building (used for access listings, notifications, and scheduler passes).
+- **`IUserSessionGrain` (`"{sessionId}"`)**: tracks access/refresh session validity and single-use rotating refresh token hashes; terminated on logout, password change, or password reset.
+- **`INotificationGrain` (`"{email}"`)**: rolling inbox of up to 100 in-app notifications per user.
+- **`ISchedulerGrain` (`"global"`)**: Orleans reminder firing every 5 minutes to publish due announcements, escalate emergency work orders (12h/24h/40h/48h), send assembly reminders (2d/1d/day-of), send legal deadline reminders (7d/3d/1d/overdue), alert on overdue keys (0h/24h/72h per checkout), and issue monthly payment reminders on/after the 16th.
 
 ---
 
-## Offline-First Strategy
+## Authentication & Authorization
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    BLAZOR HYBRID CLIENT                         │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│   ┌─────────────────────────────────────────────────────────┐   │
-│   │              ONLINE PATH                                 │   │
-│   │                                                          │   │
-│   │   UI Component → Orleans Client → Silo → Grain → State  │   │
-│   │                                                          │   │
-│   └─────────────────────────────────────────────────────────┘   │
-│                                                                  │
-│   ┌─────────────────────────────────────────────────────────┐   │
-│   │              OFFLINE PATH                                │   │
-│   │                                                          │   │
-│   │   UI Component → Local Repository → SQLite → Disk       │   │
-│   │                                                          │   │
-│   └─────────────────────────────────────────────────────────┘   │
-│                                                                  │
-│   ┌─────────────────────────────────────────────────────────┐   │
-│   │              SYNC ENGINE                                 │   │
-│   │                                                          │   │
-│   │   - Detects connectivity changes                        │   │
-│   │   - Queues local changes                                │   │
-│   │   - Pushes changes when online                          │   │
-│   │   - Pulls remote changes                                │   │
-│   │   - Resolves conflicts (last-write-wins or manual)      │   │
-│   │                                                          │   │
-│   └─────────────────────────────────────────────────────────┘   │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Sync Strategy
-
-| Entity | Offline | Sync Direction |
-|--------|---------|----------------|
-| Buildings | Read-only | Server → Client |
-| Units | Read-only | Server → Client |
-| Residents | CRUD | Bidirectional |
-| Keys | CRUD | Bidirectional |
-| Work Orders | Create, Update | Bidirectional |
-| Announcements | Read-only | Server → Client |
-| Voting | Create only | Client → Server |
-| Finance | Read-only | Server → Client |
+1. **JWT + Session Validation**: Access tokens carry `sub`, `email`, `name`, `role`, and `jti`. On every authenticated request `JwtBearerEvents.OnTokenValidated` verifies `IUserSessionGrain(jti).ValidateSessionAsync()` and **fails closed** on error so revoked sessions cannot slip through.
+2. **Per-Building Roles**:
+   - `ManagerRole` policy: account role `Manager`, `SubstituteManager`, `Admin`, or `CompanyAdmin` (gates creating new buildings).
+   - `BuildingAccess` policy: `BuildingAccessHandler` checks building membership via `IUserGrain.GetBuildingRoleAsync(buildingId)` (admins bypass).
+   - `ManageOnly` policy: `ManageBuildingHandler` checks `BuildingRole.Manager` or `BuildingRole.SubstituteManager` on the target building (admins bypass).
+3. **Scoped `IBuildingAccess` Service**: caches per-request role and owned unit numbers (`Owner`/`CoOwner` resident records matching caller email) to enforce:
+   - Finance endpoints restricted to managers and owners (tenants get 403 ProblemDetails).
+   - `AllOwners` documents restricted to managers and owners (tenants get 403).
+   - Resident PII (`Phone`, `SecondaryPhone`, `Email`, `EmergencyContact*`) scrubbed for non-managers except the caller's own record (owners may see other owners' primary phone/email).
 
 ---
 
-## Azure Deployment
+## Deployment & Operations
 
-### Infrastructure
-
-```bicep
-// main.bicep
-param location string = 'westeurope'
-param appName string
-
-resource appServicePlan 'Microsoft.Web/serverfarms@2023-01-01' = {
-  name: '${appName}-plan'
-  location: location
-  sku: {
-    name: 'P1v3'
-    tier: 'PremiumV3'
-  }
-}
-
-resource siloApp 'Microsoft.Web/sites@2023-01-01' = {
-  name: '${appName}-silo'
-  location: location
-  properties: {
-    serverFarmId: appServicePlan.id
-    siteConfig: {
-      // Orleans Silo configuration
-    }
-  }
-}
-
-resource postgres 'Microsoft.DBforPostgreSQL/flexibleServers@2023-03-01-preview' = {
-  name: '${appName}-db'
-  location: location
-  sku: {
-    name: 'Standard_B1ms'
-    tier: 'Burstable'
-  }
-}
-
-resource redis 'Microsoft.Cache/Redis@2023-04-01' = {
-  name: '${appName}-redis'
-  location: location
-  properties: {
-    sku: {
-      name: 'Basic'
-      family: 'C'
-      capacity: 0
-    }
-  }
-}
-
-resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' = {
-  name: '${appName}storage'
-  location: location
-  sku: {
-    name: 'Standard_LRS'
-  }
-}
-```
-
-### Deployment Commands
-
-```bash
-# Create resource group
-az group create --name building-manager-rg --location westeurope
-
-# Deploy infrastructure
-az deployment group create \
-  --resource-group building-manager-rg \
-  --template-file infra/azure/main.bicep \
-  --parameters appName=buildingmanager
-
-# Deploy silo
-az webapp deployment source config-zip \
-  --resource-group building-manager-rg \
-  --name buildingmanager-silo \
-  --src silo.zip
-
-# Deploy mobile app stores
-# iOS: App Store Connect
-# Android: Google Play Console
-```
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- .NET 8 SDK
-- Visual Studio 2022 / Rider / VS Code
-- Docker Desktop
-- Azure CLI
-
-### Local Development
-
-```bash
-# Clone repository
-cd building-manager-dotnet
-
-# Restore dependencies
-dotnet restore
-
-# Start infrastructure (PostgreSQL, Redis)
-docker-compose up -d
-
-# Apply database migrations
-dotnet ef database update --project src/BuildingManager.Infrastructure
-
-# Run Orleans Silo
-dotnet run --project src/BuildingManager.Orleans.Silo
-
-# Run Blazor app (in another terminal)
-dotnet run --project src/BuildingManager.Blazor
-
-# Run mobile app
-dotnet run --project src/BuildingManager.Blazor.Mobile
-```
-
-### Run Tests
-
-```bash
-# Unit tests
-dotnet test tests/BuildingManager.Tests
-
-# Integration tests (requires Docker)
-dotnet test tests/BuildingManager.IntegrationTests
-```
-
----
-
-## Key Benefits of This Stack
-
-| Aspect | Benefit |
-|--------|---------|
-| **Shared Code** | Blazor UI shared between web, mobile, desktop |
-| **Orleans Actors** | Each building = isolated state, natural concurrency |
-| **Azure Native** | Seamless integration with Azure services |
-| **Offline First** | SQLite + sync engine built into client |
-| **Type Safety** | Full C# type system across all layers |
-| **Performance** | Native mobile, compiled Blazor |
-| **Scalability** | Orleans scales horizontally automatically |
+- **Local Development**: `docker compose up -d` starts PostgreSQL (with automatic Orleans schema initialization via `infra/postgres/init/`) and Azurite for Blob Storage. Set `Orleans:UseInMemory=true` to run without PostgreSQL.
+- **Azure IaC**: `infra/azure/main.bicep` provisions Container Apps (API + silo, capped at 1 replica until VNet peering for silo port 11111 is added), Container Registry, PostgreSQL Flexible Server, Storage Account, Key Vault (accessed via managed identity), Log Analytics + Application Insights, and Static Web Apps (Blazor client).
+- **CI/CD**: `.github/workflows/building-manager-ci.yml` builds, tests, lints Bicep, and builds container images; `.github/workflows/building-manager-deploy.yml` deploys Bicep, builds/pushes the API image, applies Orleans SQL migrations (`sh infra/orleans-sql/apply.sh`), updates Container Apps, and deploys Static Web Apps.
