@@ -45,6 +45,11 @@
                 </MudBadge>
                 <MudIcon Icon="@Icons.Material.Filled.AccountCircle" Class="mr-2" />
                 <MudText Typo="Typo.body2" Class="mr-2">@context.User.Identity?.Name</MudText>
+                @if (_canCreateBuildings)
+                {
+                    <MudIconButton Icon="@Icons.Material.Filled.Badge" Color="Color.Inherit" Title="Professional credentials"
+                                   Href="/account/credentials" />
+                }
                 <MudIconButton Icon="@Icons.Material.Filled.Password" Color="Color.Inherit" Title="Change password"
                                Href="/account/password" />
                 <MudIconButton Icon="@Icons.Material.Filled.Logout" Color="Color.Inherit" Edge="Edge.End" Title="Sign out"
@@ -94,6 +99,7 @@
     private List<BuildingSummary> _buildings = new();
     private string? _selectedBuildingId;
     private bool _canManageSelected;
+    private bool _canCreateBuildings;
     private int _unreadNotifications;
     private PeriodicTimer? _notificationTimer;
 
@@ -125,6 +131,7 @@
     {
         try
         {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
             _buildings = await BuildingService.GetBuildingsAsync();
             _selectedBuildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
             _canManageSelected = _selectedBuildingId is not null && await Access.CanManageAsync(_selectedBuildingId);

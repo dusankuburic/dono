@@ -43,5 +43,6 @@ builder.Services.AddScoped<IDocumentService, DocumentService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 builder.Services.AddScoped<IDeadlineService, DeadlineService>();
+builder.Services.AddScoped<IManagerCredentialsService, ManagerCredentialsService>();
 
 await builder.Build().RunAsync();

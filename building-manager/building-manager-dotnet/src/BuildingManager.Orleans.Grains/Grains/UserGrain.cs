@@ -256,6 +256,87 @@ public class UserGrain : Grain, IUserGrain
             await _state.WriteStateAsync();
         }
     }
+
+    public Task<ManagerCredentialsInfo> GetManagerCredentialsAsync()
+    {
+        if (_state.State.UserId == Guid.Empty)
+            throw new KeyNotFoundException($"Account '{this.GetPrimaryKeyString()}' not found.");
+
+        return Task.FromResult(MapCredentials(_state.State.ManagerCredentials));
+    }
+
+    public async Task<ManagerCredentialsInfo> UpdateManagerCredentialsAsync(ManagerCredentialsRequest request)
+    {
+        if (_state.State.UserId == Guid.Empty)
+            throw new KeyNotFoundException($"Account '{this.GetPrimaryKeyString()}' not found.");
+
+        if (request.InsuranceCoverageEur is < 0)
+            throw new ArgumentException("Insurance coverage cannot be negative.", nameof(request));
+
+        DateTime? licenseIssued = request.LicenseIssuedAtUtc is { } li ? BuildingManager.Core.Time.UtcDateTime.Normalize(li) : null;
+        DateTime? licenseExpires = request.LicenseExpiresAtUtc is { } le
+            ? BuildingManager.Core.Time.UtcDateTime.Normalize(le)
+            : licenseIssued?.AddYears(BuildingManager.Core.Rules.ManagerComplianceRules.LicenseValidityYears);
+        if (licenseIssued is { } li2 && licenseExpires is { } le2 && le2 <= li2)
+            throw new ArgumentException("License expiration date must be after the issue date.", nameof(request));
+
+        DateTime? insFrom = request.InsuranceValidFromUtc is { } inf ? BuildingManager.Core.Time.UtcDateTime.Normalize(inf) : null;
+        DateTime? insTo = request.InsuranceValidToUtc is { } intTo ? BuildingManager.Core.Time.UtcDateTime.Normalize(intTo) : null;
+        if (insFrom is { } f && insTo is { } t && t <= f)
+            throw new ArgumentException("Insurance expiration date must be after the start date.", nameof(request));
+
+        DateTime? proofAt = request.AnnualProofSubmittedAtUtc is { } pr ? BuildingManager.Core.Time.UtcDateTime.Normalize(pr) : null;
+
+        var now = DateTime.UtcNow;
+        var state = new ManagerCredentialsState
+        {
+            LicenseNumber = string.IsNullOrWhiteSpace(request.LicenseNumber) ? null : request.LicenseNumber.Trim(),
+            IssuingAuthority = string.IsNullOrWhiteSpace(request.IssuingAuthority) ? null : request.IssuingAuthority.Trim(),
+            LicenseIssuedAtUtc = licenseIssued,
+            LicenseExpiresAtUtc = licenseExpires,
+            InsurancePolicyNumber = string.IsNullOrWhiteSpace(request.InsurancePolicyNumber) ? null : request.InsurancePolicyNumber.Trim(),
+            InsuranceProvider = string.IsNullOrWhiteSpace(request.InsuranceProvider) ? null : request.InsuranceProvider.Trim(),
+            InsuranceCoverageEur = request.InsuranceCoverageEur,
+            InsuranceValidFromUtc = insFrom,
+            InsuranceValidToUtc = insTo,
+            AnnualProofSubmittedAtUtc = proofAt,
+            UpdatedAtUtc = now
+        };
+
+        _state.State.ManagerCredentials = state;
+        await _state.WriteStateAsync();
+        return MapCredentials(state);
+    }
+
+    private static ManagerCredentialsInfo MapCredentials(ManagerCredentialsState? c)
+    {
+        var (status, issues) = BuildingManager.Core.Rules.ManagerComplianceRules.Evaluate(
+            c?.LicenseNumber,
+            c?.LicenseExpiresAtUtc,
+            c?.InsurancePolicyNumber,
+            c?.InsuranceCoverageEur,
+            c?.InsuranceValidFromUtc,
+            c?.InsuranceValidToUtc,
+            c?.AnnualProofSubmittedAtUtc,
+            DateTime.UtcNow);
+
+        return new ManagerCredentialsInfo
+        {
+            LicenseNumber = c?.LicenseNumber,
+            IssuingAuthority = c?.IssuingAuthority,
+            LicenseIssuedAtUtc = c?.LicenseIssuedAtUtc,
+            LicenseExpiresAtUtc = c?.LicenseExpiresAtUtc,
+            InsurancePolicyNumber = c?.InsurancePolicyNumber,
+            InsuranceProvider = c?.InsuranceProvider,
+            InsuranceCoverageEur = c?.InsuranceCoverageEur,
+            InsuranceValidFromUtc = c?.InsuranceValidFromUtc,
+            InsuranceValidToUtc = c?.InsuranceValidToUtc,
+            AnnualProofSubmittedAtUtc = c?.AnnualProofSubmittedAtUtc,
+            ComplianceStatus = status,
+            ComplianceIssues = issues,
+            UpdatedAtUtc = c?.UpdatedAtUtc
+        };
+    }
 }
 
 [GenerateSerializer]
@@ -273,4 +354,21 @@ public class UserAccountState
     [Id(9)] public DateTime? PasswordResetExpiresAt { get; set; }
     [Id(10)] public List<string> ActiveSessionIds { get; set; } = new();
     [Id(11)] public Dictionary<string, BuildingRole> BuildingRoles { get; set; } = new();
+    [Id(12)] public ManagerCredentialsState? ManagerCredentials { get; set; }
+}
+
+[GenerateSerializer]
+public class ManagerCredentialsState
+{
+    [Id(0)] public string? LicenseNumber { get; set; }
+    [Id(1)] public string? IssuingAuthority { get; set; }
+    [Id(2)] public DateTime? LicenseIssuedAtUtc { get; set; }
+    [Id(3)] public DateTime? LicenseExpiresAtUtc { get; set; }
+    [Id(4)] public string? InsurancePolicyNumber { get; set; }
+    [Id(5)] public string? InsuranceProvider { get; set; }
+    [Id(6)] public decimal? InsuranceCoverageEur { get; set; }
+    [Id(7)] public DateTime? InsuranceValidFromUtc { get; set; }
+    [Id(8)] public DateTime? InsuranceValidToUtc { get; set; }
+    [Id(9)] public DateTime? AnnualProofSubmittedAtUtc { get; set; }
+    [Id(10)] public DateTime UpdatedAtUtc { get; set; }
 }

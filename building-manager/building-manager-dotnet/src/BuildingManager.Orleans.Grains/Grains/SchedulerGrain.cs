@@ -1,5 +1,6 @@
 using System.Globalization;
 using BuildingManager.Core.Enums;
+using BuildingManager.Core.Rules;
 using BuildingManager.Orleans.Interfaces;
 using Microsoft.Extensions.Logging;
 using Orleans;
@@ -64,6 +65,7 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
         var now = DateTime.UtcNow;
         var buildings = await GrainFactory.GetGrain<IBuildingRegistryGrain>("global").GetAllAsync();
         var dirty = false;
+        var seenManagers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var building in buildings)
         {
@@ -75,6 +77,10 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
                 dirty |= await SendOverdueKeyRemindersAsync(building.Id, now);
                 dirty |= await SendDeadlineRemindersAsync(building.Id, now);
                 dirty |= await SendMonthlyPaymentRemindersAsync(building.Id, now);
+                foreach (var mgr in await ManagerMembersAsync(building.Id))
+                {
+                    seenManagers.Add(mgr.Trim().ToLowerInvariant());
+                }
             }
             catch (KeyNotFoundException)
             {
@@ -83,6 +89,18 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Sweep failed for building {BuildingId}", building.Id);
+            }
+        }
+
+        foreach (var email in seenManagers)
+        {
+            try
+            {
+                dirty |= await SendCredentialExpiryRemindersAsync(email, now);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Credential check failed for {Email}", email);
             }
         }
 
@@ -354,6 +372,48 @@ public class SchedulerGrain : Grain, ISchedulerGrain, IRemindable
         return true;
     }
 
+    private async Task<bool> SendCredentialExpiryRemindersAsync(string email, DateTime now)
+    {
+        ManagerCredentialsInfo creds;
+        try
+        {
+            creds = await GrainFactory.GetGrain<IUserGrain>(email).GetManagerCredentialsAsync();
+        }
+        catch (KeyNotFoundException)
+        {
+            return false;
+        }
+
+        var dirty = false;
+        dirty |= await CheckCredentialExpiryAsync(email, "license", "Professional manager license", creds.LicenseExpiresAtUtc, now);
+        dirty |= await CheckCredentialExpiryAsync(email, "insurance", "Professional liability insurance", creds.InsuranceValidToUtc, now);
+        return dirty;
+    }
+
+    private async Task<bool> CheckCredentialExpiryAsync(string email, string kind, string label, DateTime? expiresAtUtc, DateTime now)
+    {
+        var key = $"{email}|{kind}";
+        var target = ManagerComplianceRules.ExpiryStage(expiresAtUtc, now);
+        if (target == 0)
+        {
+            return _state.State.CredentialReminderStage.Remove(key);
+        }
+
+        if (target <= _state.State.CredentialReminderStage.GetValueOrDefault(key))
+            return false;
+
+        var title = target == ManagerComplianceRules.StageExpired
+            ? $"{label} has expired"
+            : $"{label} expires on {expiresAtUtc!.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)}";
+        var body = target == ManagerComplianceRules.StageExpired
+            ? "Renew and update your professional credentials to stay compliant."
+            : $"{Math.Max(0, (expiresAtUtc!.Value.Date - now.Date).Days)} day(s) remaining until expiration.";
+
+        await AddNotificationAsync(email, string.Empty, NotificationType.System, title, body, "/account/credentials");
+        _state.State.CredentialReminderStage[key] = target;
+        return true;
+    }
+
     private bool PruneFinished()
     {
         var dirty = false;
@@ -490,4 +550,6 @@ public class SchedulerState
     [Id(4)] public Dictionary<string, int> OverdueKeyStage { get; set; } = new();
 
     [Id(5)] public Dictionary<string, string> LastPaymentReminderMonth { get; set; } = new();
+
+    [Id(6)] public Dictionary<string, int> CredentialReminderStage { get; set; } = new();
 }

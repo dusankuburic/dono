@@ -200,4 +200,33 @@ public class SchedulerGrainClusterTests : IClassFixture<ClusterFixture>
         SchedulerGrain.OverdueKeyReminderStage(TimeSpan.FromHours(24)).Should().Be(2);
         SchedulerGrain.OverdueKeyReminderStage(TimeSpan.FromHours(72)).Should().Be(3);
     }
+
+    [Fact]
+    public async Task Expiring_Manager_License_Sends_Credential_Reminder_Once_Per_Stage()
+    {
+        var (_, _, managerEmail, _) = await SetupAsync();
+        var user = GrainFactory.GetGrain<IUserGrain>(managerEmail);
+        var creds = await user.UpdateManagerCredentialsAsync(new ManagerCredentialsRequest
+        {
+            LicenseNumber = "LIC-2026-01",
+            LicenseIssuedAtUtc = DateTime.UtcNow.AddYears(-10).AddDays(20),
+            LicenseExpiresAtUtc = DateTime.UtcNow.AddDays(20),
+            InsurancePolicyNumber = "POL-1",
+            InsuranceCoverageEur = 12_000m,
+            InsuranceValidFromUtc = DateTime.UtcNow.AddMonths(-6),
+            InsuranceValidToUtc = DateTime.UtcNow.AddYears(3),
+            AnnualProofSubmittedAtUtc = DateTime.UtcNow
+        });
+        creds.ComplianceStatus.Should().Be(BuildingManager.Core.Rules.ManagerComplianceStatus.Warning);
+
+        var scheduler = Scheduler();
+        await scheduler.RunSweepAsync();
+
+        var first = await Notifications(managerEmail).GetRecentAsync();
+        first.Count(n => n.Title.StartsWith("Professional manager license expires")).Should().Be(1);
+
+        await scheduler.RunSweepAsync();
+        var second = await Notifications(managerEmail).GetRecentAsync();
+        second.Count(n => n.Title.StartsWith("Professional manager license expires")).Should().Be(1);
+    }
 }

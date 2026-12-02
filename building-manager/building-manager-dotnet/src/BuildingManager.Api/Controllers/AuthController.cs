@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using BuildingManager.Api.Authorization;
 using BuildingManager.Core.Security;
 using BuildingManager.Orleans.Interfaces;
 using BuildingManager.Api.Services;
@@ -220,6 +221,28 @@ public class AuthController : ControllerBase
             DisplayName = User.FindFirst("name")?.Value ?? string.Empty,
             Role = User.FindFirst("role")?.Value ?? string.Empty
         });
+    }
+
+    [Authorize(Policy = AuthPolicies.ManagerRole)]
+    [HttpGet("credentials")]
+    public async Task<ActionResult<ManagerCredentialsInfo>> GetCredentials()
+    {
+        var email = User.FindFirst("email")?.Value;
+        if (string.IsNullOrEmpty(email))
+            return Unauthorized();
+
+        return Ok(await _grainFactory.GetGrain<IUserGrain>(email).GetManagerCredentialsAsync());
+    }
+
+    [Authorize(Policy = AuthPolicies.ManagerRole)]
+    [HttpPut("credentials")]
+    public async Task<ActionResult<ManagerCredentialsInfo>> UpdateCredentials([FromBody] ManagerCredentialsRequest request)
+    {
+        var email = User.FindFirst("email")?.Value;
+        if (string.IsNullOrEmpty(email))
+            return Unauthorized();
+
+        return Ok(await _grainFactory.GetGrain<IUserGrain>(email).UpdateManagerCredentialsAsync(request));
     }
 
     [Authorize]
