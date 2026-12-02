@@ -151,6 +151,7 @@ else
     private string? _expError;
 
     private List<FeeStructureInfo> _fees = new();
+    private List<ServiceProviderInfo> _providers = new();
     private string _feeName = "Standard";
     private decimal _amountPerM2;
     private decimal? _fixedAmount;
@@ -189,6 +190,14 @@ else
             if (_canManage)
             {
                 await LoadFees(prefill: true);
+                try
+                {
+                    _providers = await BuildingService.GetServiceProvidersAsync(_buildingId);
+                }
+                catch
+                {
+
+                }
             }
         }
         catch (Exception ex)
@@ -662,6 +671,17 @@ else
                 <MudItem xs="12" md="4"><MudTextField @bind-Value="_expDescription" Label="Description" MaxLength="500" /></MudItem>
                 <MudItem xs="6" md="2"><MudTextField @bind-Value="_expVendor" Label="Vendor (optional)" MaxLength="200" /></MudItem>
                 <MudItem xs="6" md="2"><MudDatePicker @bind-Date="_expDate" Label="Date" MaxDate="DateTime.Today" DateFormat="yyyy-MM-dd" /></MudItem>
+                @if (_providers.Count > 0)
+                {
+                    <MudItem xs="12" md="4">
+                        <MudSelect T="string" Value="_expVendor" ValueChanged="@(v => _expVendor = v)" Label="Pick vendor from providers" Clearable="true">
+                            @foreach (var p in _providers)
+                            {
+                                <MudSelectItem Value="@p.Name">@p.Name</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                }
             </MudGrid>
             @if (_expError is not null)
             {

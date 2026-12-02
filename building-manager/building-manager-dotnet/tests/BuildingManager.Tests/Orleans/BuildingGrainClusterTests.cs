@@ -617,6 +617,53 @@ public class BuildingGrainClusterTests : IClassFixture<ClusterFixture>
     }
 
     [Fact]
+    public async Task Service_Providers_Track_WorkOrder_History_Rating_Flags_And_Deactivation()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+
+        var added = await grain.AddServiceProviderAsync(new ServiceProviderRequest
+        {
+            Name = "Vodovod Servis",
+            ContactPerson = "Pera",
+            Categories = new List<WorkOrderCategory> { WorkOrderCategory.Plumbing, WorkOrderCategory.Heating },
+            Phone = "+38160111999",
+            HasInsurance = true,
+            InsuranceExpiresAtUtc = DateTime.UtcNow.AddYears(1),
+            Rating = 5,
+            Flag = ServiceProviderFlag.Preferred
+        });
+        added.WorkOrderCount.Should().Be(0);
+
+        var dup = () => grain.AddServiceProviderAsync(new ServiceProviderRequest { Name = "vodovod servis" });
+        await dup.Should().ThrowAsync<InvalidOperationException>();
+
+        var badRating = () => grain.AddServiceProviderAsync(new ServiceProviderRequest { Name = "Bad", Rating = 6 });
+        await badRating.Should().ThrowAsync<ArgumentException>();
+
+        var wo = await grain.CreateWorkOrderAsync(new CreateWorkOrderRequest
+        {
+            Title = "Fix main valve",
+            Description = "Main basement valve is dripping and needs replacement.",
+            Category = WorkOrderCategory.Plumbing,
+            Priority = Priority.High
+        });
+        await grain.UpdateWorkOrderDetailsAsync(wo.Id, new UpdateWorkOrderDetailsRequest
+        {
+            AssignedToName = "Vodovod Servis",
+            ActualCost = 12500m
+        });
+
+        var listed = (await grain.GetServiceProvidersAsync()).Single();
+        listed.WorkOrderCount.Should().Be(1);
+        listed.TotalWorkOrderSpend.Should().Be(12500m);
+
+        await grain.RemoveServiceProviderAsync(added.Id);
+        (await grain.GetServiceProvidersAsync()).Should().BeEmpty();
+        (await grain.GetServiceProvidersAsync(includeInactive: true)).Single().IsActive.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task FeeStructure_Validation()
     {
         var grain = GetBuildingGrain();

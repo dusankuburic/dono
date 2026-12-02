@@ -220,6 +220,17 @@ else
                 <MudDivider Class="my-4" />
                 <MudText Typo="Typo.subtitle2" Class="mb-2">Assignment &amp; costs</MudText>
                 <MudGrid>
+                    @if (_providers.Count > 0)
+                    {
+                        <MudItem xs="12" md="4">
+                            <MudSelect T="string" Value="_assignedTo" ValueChanged="@(v => _assignedTo = v)" Label="Pick from providers" Clearable="true">
+                                @foreach (var p in _providers)
+                                {
+                                    <MudSelectItem Value="@p.Name">@p.Name@(p.Flag == ServiceProviderFlag.Preferred ? " ★" : "")</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                    }
                     <MudItem xs="12" md="4">
                         <MudTextField @bind-Value="_assignedTo" Label="Assigned to (contractor / person)" MaxLength="200" Immediate="true" />
                     </MudItem>
@@ -337,6 +348,7 @@ else
     private List<WorkOrderInfo> _workOrders = new();
     private List<UnitInfo> _units = new();
     private List<ResidentInfo> _residents = new();
+    private List<ServiceProviderInfo> _providers = new();
     private string _filter = "open";
     private WorkOrderCategory? _categoryFilter;
     private Priority? _priorityFilter;
@@ -452,6 +464,14 @@ else
             {
                 _residents = (await BuildingService.GetResidentsAsync(_buildingId))
                     .OrderBy(r => r.LastName).ThenBy(r => r.FirstName).ToList();
+                try
+                {
+                    _providers = await BuildingService.GetServiceProvidersAsync(_buildingId);
+                }
+                catch
+                {
+
+                }
             }
 
             if (NewReport == 1)

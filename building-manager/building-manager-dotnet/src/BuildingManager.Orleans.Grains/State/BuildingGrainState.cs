@@ -195,3 +195,23 @@ public class CommunityRegistrationState
     [Id(12)] public string? Notes { get; set; }
     [Id(13)] public DateTime UpdatedAtUtc { get; set; }
 }
+
+[GenerateSerializer]
+public class ServiceProviderState
+{
+    [Id(0)] public Guid Id { get; set; }
+    [Id(1)] public string Name { get; set; } = string.Empty;
+    [Id(2)] public string? ContactPerson { get; set; }
+    [Id(3)] public List<WorkOrderCategory> Categories { get; set; } = new();
+    [Id(4)] public string? Phone { get; set; }
+    [Id(5)] public string? Email { get; set; }
+    [Id(6)] public string? Address { get; set; }
+    [Id(7)] public string? TaxId { get; set; }
+    [Id(8)] public bool HasInsurance { get; set; }
+    [Id(9)] public DateTime? InsuranceExpiresAtUtc { get; set; }
+    [Id(10)] public int? Rating { get; set; }
+    [Id(11)] public ServiceProviderFlag Flag { get; set; }
+    [Id(12)] public string? Notes { get; set; }
+    [Id(13)] public bool IsActive { get; set; } = true;
+    [Id(14)] public DateTime CreatedAtUtc { get; set; }
+}

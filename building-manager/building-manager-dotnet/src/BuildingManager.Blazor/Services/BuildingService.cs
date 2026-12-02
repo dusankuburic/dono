@@ -274,4 +274,34 @@ public class BuildingService : IBuildingService
         return await response.Content.ReadFromJsonAsync<CommunityRegistrationInfo>()
             ?? new CommunityRegistrationInfo();
     }
+
+    public async Task<List<ServiceProviderInfo>> GetServiceProvidersAsync(string buildingId, bool includeInactive = false)
+    {
+        var url = includeInactive ? $"{Building(buildingId)}/providers?includeInactive=true" : $"{Building(buildingId)}/providers";
+        var response = await _httpClient.GetAsync(url);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not load service providers.");
+        return await response.Content.ReadFromJsonAsync<List<ServiceProviderInfo>>() ?? new List<ServiceProviderInfo>();
+    }
+
+    public async Task<ServiceProviderInfo> AddServiceProviderAsync(string buildingId, ServiceProviderRequest request)
+    {
+        var response = await _httpClient.PostAsJsonAsync($"{Building(buildingId)}/providers", request);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not add the service provider.");
+        return await response.Content.ReadFromJsonAsync<ServiceProviderInfo>()
+            ?? throw new InvalidOperationException("The API returned an empty service provider response.");
+    }
+
+    public async Task<ServiceProviderInfo> UpdateServiceProviderAsync(string buildingId, Guid providerId, ServiceProviderRequest request)
+    {
+        var response = await _httpClient.PutAsJsonAsync($"{Building(buildingId)}/providers/{providerId}", request);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not save the service provider.");
+        return await response.Content.ReadFromJsonAsync<ServiceProviderInfo>()
+            ?? throw new InvalidOperationException("The API returned an empty service provider response.");
+    }
+
+    public async Task RemoveServiceProviderAsync(string buildingId, Guid providerId)
+    {
+        var response = await _httpClient.DeleteAsync($"{Building(buildingId)}/providers/{providerId}");
+        await ApiErrors.EnsureSuccessAsync(response, "Could not remove the service provider.");
+    }
 }

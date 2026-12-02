@@ -779,6 +779,39 @@ public class BuildingsController : ControllerBase
         return File(pdf, "application/pdf", $"sz-registration-{buildingId}.pdf");
     }
 
+    [HttpGet("{buildingId}/providers")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<List<ServiceProviderInfo>>> GetServiceProviders(
+        string buildingId, [FromQuery] bool includeInactive = false) =>
+        Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetServiceProvidersAsync(includeInactive));
+
+    [HttpPost("{buildingId}/providers")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<ServiceProviderInfo>> AddServiceProvider(
+        string buildingId, [FromBody] ServiceProviderRequest request)
+    {
+        var created = await _grainFactory.GetGrain<IBuildingGrain>(buildingId).AddServiceProviderAsync(request);
+        return StatusCode(StatusCodes.Status201Created, created);
+    }
+
+    [HttpPut("{buildingId}/providers/{providerId:guid}")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<ServiceProviderInfo>> UpdateServiceProvider(
+        string buildingId, Guid providerId, [FromBody] ServiceProviderRequest request) =>
+        Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).UpdateServiceProviderAsync(providerId, request));
+
+    [HttpDelete("{buildingId}/providers/{providerId:guid}")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<IActionResult> RemoveServiceProvider(string buildingId, Guid providerId)
+    {
+        await _grainFactory.GetGrain<IBuildingGrain>(buildingId).RemoveServiceProviderAsync(providerId);
+        return Ok();
+    }
+
     [HttpGet("{buildingId}/role")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
     public async Task<ActionResult<CallerBuildingRole>> GetCallerRole(string buildingId)

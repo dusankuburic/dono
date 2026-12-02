@@ -240,3 +240,10 @@ public enum CommunityRegistrationStatus
     Registered = 3,
     Rejected = 4
 }
+
+public enum ServiceProviderFlag
+{
+    None = 0,
+    Preferred = 1,
+    Avoid = 2
+}

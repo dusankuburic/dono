@@ -49,6 +49,11 @@ public interface IBuildingService
 
     Task<CommunityRegistrationInfo> GetRegistrationAsync(string buildingId);
     Task<CommunityRegistrationInfo> UpdateRegistrationAsync(string buildingId, CommunityRegistrationRequest request);
+
+    Task<List<ServiceProviderInfo>> GetServiceProvidersAsync(string buildingId, bool includeInactive = false);
+    Task<ServiceProviderInfo> AddServiceProviderAsync(string buildingId, ServiceProviderRequest request);
+    Task<ServiceProviderInfo> UpdateServiceProviderAsync(string buildingId, Guid providerId, ServiceProviderRequest request);
+    Task RemoveServiceProviderAsync(string buildingId, Guid providerId);
 }
 
 public record BuildingInfoRequest

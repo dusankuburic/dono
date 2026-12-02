@@ -1,0 +1,416 @@
+@page "/providers"
+@attribute [Authorize]
+@inject IBuildingService BuildingService
+@inject IBuildingSelectionService BuildingSelection
+@inject IBuildingAccessService Access
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+
+<PageTitle>Service Providers</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4">
+    <MudText Typo="Typo.h3">Service Providers</MudText>
+    @if (_canManage && _buildingId is not null && _form is null && _loadError is null)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => StartForm(null))">
+            Add provider
+        </MudButton>
+    }
+</MudStack>
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_noBuildings)
+{
+    <MudAlert Severity="Severity.Info">
+        @if (_canCreateBuildings)
+        {
+            <span>No buildings yet. <MudLink Href="/buildings/new">Create a building</MudLink> first.</span>
+        }
+        else
+        {
+            <span>You don't have access to any building yet. Ask your building manager to add your account.</span>
+        }
+    </MudAlert>
+}
+else if (!_canManage)
+{
+    <MudAlert Severity="Severity.Info">The service providers directory is visible to building managers only.</MudAlert>
+}
+else if (_loadError is not null)
+{
+    <MudAlert Severity="Severity.Error">@_loadError</MudAlert>
+}
+else
+{
+    @if (_form is not null)
+    {
+        <MudPaper Class="pa-4 mb-4" Elevation="2">
+            <MudText Typo="Typo.h6" Class="mb-2">@(_form.Id is null ? "New service provider" : _form.Name)</MudText>
+            <MudGrid>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudTextField @bind-Value="_form.Name" Label="Company / provider name" MaxLength="200" Immediate="true" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudTextField @bind-Value="_form.ContactPerson" Label="Contact person" MaxLength="150" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="4">
+                    <MudSelect T="WorkOrderCategory" MultiSelection="true" @bind-SelectedValues="_form.Categories"
+                               Label="Services offered" ToStringFunc="@BuildingLabels.Category">
+                        @foreach (var cat in Enum.GetValues<WorkOrderCategory>())
+                        {
+                            <MudSelectItem Value="@cat">@BuildingLabels.Category(cat)</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField @bind-Value="_form.Phone" Label="Phone" MaxLength="30" InputType="InputType.Telephone" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField @bind-Value="_form.Email" Label="Email" MaxLength="200" InputType="InputType.Email" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField @bind-Value="_form.TaxId" Label="PIB / Tax ID" MaxLength="50" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudTextField @bind-Value="_form.Address" Label="Address" MaxLength="300" />
+                </MudItem>
+                <MudItem xs="6" md="3">
+                    <MudSelect T="int?" @bind-Value="_form.Rating" Label="Rating (1–5)" Clearable="true">
+                        @for (var r = 5; r >= 1; r--)
+                        {
+                            var val = (int?)r;
+                            <MudSelectItem Value="@val">@r / 5</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" md="3">
+                    <MudSelect T="ServiceProviderFlag" @bind-Value="_form.Flag" Label="Status flag">
+                        <MudSelectItem Value="ServiceProviderFlag.None">Standard</MudSelectItem>
+                        <MudSelectItem Value="ServiceProviderFlag.Preferred">Preferred</MudSelectItem>
+                        <MudSelectItem Value="ServiceProviderFlag.Avoid">Avoid</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" md="3" Class="d-flex align-center">
+                    <MudCheckBox T="bool" @bind-Checked="_form.HasInsurance" Label="Insurance on file" />
+                </MudItem>
+                @if (_form.HasInsurance)
+                {
+                    <MudItem xs="6" md="3">
+                        <MudDatePicker @bind-Date="_form.InsuranceExpires" Label="Insurance expires" DateFormat="yyyy-MM-dd" Clearable="true" />
+                    </MudItem>
+                }
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_form.Notes" Label="Notes (optional)" Lines="2" MaxLength="2000" />
+                </MudItem>
+            </MudGrid>
+            @if (_formError is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_formError</MudAlert>
+            }
+            <MudStack Row="true" Spacing="2" Class="mt-4">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_busy" OnClick="Save">Save</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@_busy" OnClick="@(() => { _form = null; _formError = null; })">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-3" Style="flex-wrap: wrap;">
+        <MudTextField @bind-Value="_search" Placeholder="Search name, contact, phone or email" Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true" Style="min-width: 240px;" />
+        <MudSelect T="WorkOrderCategory?" @bind-Value="_categoryFilter" Label="Service" Clearable="true" Style="max-width: 190px;">
+            @foreach (var cat in Enum.GetValues<WorkOrderCategory>())
+            {
+                <MudSelectItem T="WorkOrderCategory?" Value="@cat">@BuildingLabels.Category(cat)</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="ServiceProviderFlag?" @bind-Value="_flagFilter" Label="Flag" Clearable="true" Style="max-width: 150px;">
+            <MudSelectItem T="ServiceProviderFlag?" Value="ServiceProviderFlag.Preferred">Preferred</MudSelectItem>
+            <MudSelectItem T="ServiceProviderFlag?" Value="ServiceProviderFlag.None">Standard</MudSelectItem>
+            <MudSelectItem T="ServiceProviderFlag?" Value="ServiceProviderFlag.Avoid">Avoid</MudSelectItem>
+        </MudSelect>
+        <MudSwitch T="bool" Checked="_includeInactive" CheckedChanged="ToggleInactive" Label="Show inactive" Color="Color.Primary" />
+        <MudText Typo="Typo.body2" Color="Color.Secondary">@Filtered.Count() of @_providers.Count</MudText>
+    </MudStack>
+
+    <MudTable Items="@Filtered" Hover="true" Striped="true" Breakpoint="Breakpoint.Sm">
+        <HeaderContent>
+            <MudTh>Provider</MudTh>
+            <MudTh>Services</MudTh>
+            <MudTh>Contact</MudTh>
+            <MudTh>Rating</MudTh>
+            <MudTh>History</MudTh>
+            <MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Provider">
+                <b>@context.Name</b>
+                @if (context.Flag == ServiceProviderFlag.Preferred)
+                {
+                    <MudChip Size="Size.Small" Color="Color.Success" Class="ml-1">Preferred</MudChip>
+                }
+                else if (context.Flag == ServiceProviderFlag.Avoid)
+                {
+                    <MudChip Size="Size.Small" Color="Color.Error" Class="ml-1">Avoid</MudChip>
+                }
+                @if (!context.IsActive)
+                {
+                    <MudChip Size="Size.Small" Color="Color.Default" Class="ml-1">Inactive</MudChip>
+                }
+                @if (!string.IsNullOrWhiteSpace(context.ContactPerson))
+                {
+                    <MudText Typo="Typo.caption" Class="d-block" Color="Color.Secondary">@context.ContactPerson</MudText>
+                }
+                @if (context.HasInsurance)
+                {
+                    var expired = context.InsuranceExpiresAtUtc is { } exp && exp < DateTime.UtcNow;
+                    <MudText Typo="Typo.caption" Class="d-block" Color="@(expired ? Color.Error : Color.Success)">
+                        Insured@(context.InsuranceExpiresAtUtc is { } d ? $" until {d.ToLocalTime():yyyy-MM-dd}" : "")
+                    </MudText>
+                }
+            </MudTd>
+            <MudTd DataLabel="Services">
+                @foreach (var cat in context.Categories)
+                {
+                    <MudChip Size="Size.Small">@BuildingLabels.Category(cat)</MudChip>
+                }
+            </MudTd>
+            <MudTd DataLabel="Contact">
+                @if (!string.IsNullOrWhiteSpace(context.Phone))
+                {
+                    <div><MudLink Href="@TelLink(context.Phone)">@context.Phone</MudLink></div>
+                }
+                @if (!string.IsNullOrWhiteSpace(context.Email))
+                {
+                    <div><MudLink Href="@($"mailto:{context.Email}")">@context.Email</MudLink></div>
+                }
+            </MudTd>
+            <MudTd DataLabel="Rating">
+                @if (context.Rating is { } rating)
+                {
+                    <MudRating SelectedValue="@rating" ReadOnly="true" Size="Size.Small" />
+                }
+                else
+                {
+                    <span>-</span>
+                }
+            </MudTd>
+            <MudTd DataLabel="History">
+                @context.WorkOrderCount @(context.WorkOrderCount == 1 ? "job" : "jobs")
+                @if (context.TotalWorkOrderSpend > 0)
+                {
+                    <MudText Typo="Typo.caption" Class="d-block" Color="Color.Secondary">@FinanceLabels.Money(context.TotalWorkOrderSpend)</MudText>
+                }
+            </MudTd>
+            <MudTd Style="text-align: right; white-space: nowrap;">
+                @if (context.IsActive)
+                {
+                    <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Title="Edit" Disabled="@_busy"
+                                   OnClick="@(() => StartForm(context))" />
+                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" Title="Deactivate" Disabled="@_busy"
+                                   OnClick="@(() => Deactivate(context))" />
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudTd Colspan="6" Class="pa-4" Style="text-align: center;">
+                @(_providers.Count == 0 ? "No service providers yet." : "No providers match this filter.")
+            </MudTd>
+        </NoRecordsContent>
+    </MudTable>
+}
+
+@code {
+    private string? _buildingId;
+    private bool _loading = true;
+    private bool _noBuildings;
+    private bool _canCreateBuildings;
+    private bool _canManage;
+    private bool _busy;
+    private string? _loadError;
+    private List<ServiceProviderInfo> _providers = new();
+
+    private string? _search;
+    private WorkOrderCategory? _categoryFilter;
+    private ServiceProviderFlag? _flagFilter;
+    private bool _includeInactive;
+
+    private ProviderForm? _form;
+    private string? _formError;
+
+    private sealed class ProviderForm
+    {
+        public Guid? Id { get; init; }
+        public string Name { get; set; } = "";
+        public string? ContactPerson { get; set; }
+        public IEnumerable<WorkOrderCategory> Categories { get; set; } = Array.Empty<WorkOrderCategory>();
+        public string? Phone { get; set; }
+        public string? Email { get; set; }
+        public string? Address { get; set; }
+        public string? TaxId { get; set; }
+        public bool HasInsurance { get; set; }
+        public DateTime? InsuranceExpires { get; set; }
+        public int? Rating { get; set; }
+        public ServiceProviderFlag Flag { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    private IEnumerable<ServiceProviderInfo> Filtered => _providers
+        .Where(p => _categoryFilter is null || p.Categories.Contains(_categoryFilter.Value))
+        .Where(p => _flagFilter is null || p.Flag == _flagFilter.Value)
+        .Where(p => string.IsNullOrWhiteSpace(_search) || Matches(p, _search.Trim()));
+
+    private static bool Matches(ServiceProviderInfo p, string term) =>
+        p.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+        (p.ContactPerson?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+        (p.Phone?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+        (p.Email?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false);
+
+    private static string TelLink(string phone) => "tel:" + new string(phone.Where(c => char.IsDigit(c) || c == '+').ToArray());
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _canCreateBuildings = await Access.CanCreateBuildingsAsync();
+            _buildingId = await BuildingSelection.GetSelectedBuildingIdAsync();
+            if (_buildingId is null)
+            {
+                _noBuildings = true;
+                return;
+            }
+
+            _canManage = await Access.CanManageAsync(_buildingId);
+            if (_canManage)
+            {
+                await Load();
+            }
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task Load()
+    {
+        _providers = await BuildingService.GetServiceProvidersAsync(_buildingId!, _includeInactive);
+    }
+
+    private async Task ToggleInactive(bool value)
+    {
+        _includeInactive = value;
+        try
+        {
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    private void StartForm(ServiceProviderInfo? provider)
+    {
+        _formError = null;
+        _form = provider is null
+            ? new ProviderForm()
+            : new ProviderForm
+            {
+                Id = provider.Id,
+                Name = provider.Name,
+                ContactPerson = provider.ContactPerson,
+                Categories = provider.Categories.ToList(),
+                Phone = provider.Phone,
+                Email = provider.Email,
+                Address = provider.Address,
+                TaxId = provider.TaxId,
+                HasInsurance = provider.HasInsurance,
+                InsuranceExpires = provider.InsuranceExpiresAtUtc?.ToLocalTime().Date,
+                Rating = provider.Rating,
+                Flag = provider.Flag,
+                Notes = provider.Notes
+            };
+    }
+
+    private async Task Save()
+    {
+        if (_form is null || _buildingId is null)
+            return;
+        if (string.IsNullOrWhiteSpace(_form.Name))
+        {
+            _formError = "Enter the provider's name.";
+            return;
+        }
+
+        var request = new ServiceProviderRequest
+        {
+            Name = _form.Name.Trim(),
+            ContactPerson = string.IsNullOrWhiteSpace(_form.ContactPerson) ? null : _form.ContactPerson.Trim(),
+            Categories = _form.Categories.ToList(),
+            Phone = string.IsNullOrWhiteSpace(_form.Phone) ? null : _form.Phone.Trim(),
+            Email = string.IsNullOrWhiteSpace(_form.Email) ? null : _form.Email.Trim(),
+            Address = string.IsNullOrWhiteSpace(_form.Address) ? null : _form.Address.Trim(),
+            TaxId = string.IsNullOrWhiteSpace(_form.TaxId) ? null : _form.TaxId.Trim(),
+            HasInsurance = _form.HasInsurance,
+            InsuranceExpiresAtUtc = _form.HasInsurance && _form.InsuranceExpires is { } d
+                ? DateTime.SpecifyKind(d.Date.AddHours(12), DateTimeKind.Local).ToUniversalTime()
+                : null,
+            Rating = _form.Rating,
+            Flag = _form.Flag,
+            Notes = string.IsNullOrWhiteSpace(_form.Notes) ? null : _form.Notes.Trim()
+        };
+
+        _busy = true;
+        _formError = null;
+        try
+        {
+            if (_form.Id is { } id)
+                await BuildingService.UpdateServiceProviderAsync(_buildingId, id, request);
+            else
+                await BuildingService.AddServiceProviderAsync(_buildingId, request);
+
+            Snackbar.Add($"{request.Name} saved", Severity.Success);
+            _form = null;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _formError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Deactivate(ServiceProviderInfo provider)
+    {
+        if (await DialogService.ShowMessageBox("Deactivate provider",
+                $"Remove \"{provider.Name}\" from active providers? Past work order history is kept.",
+                yesText: "Deactivate", cancelText: "Cancel") != true)
+            return;
+
+        _busy = true;
+        try
+        {
+            await BuildingService.RemoveServiceProviderAsync(_buildingId!, provider.Id);
+            Snackbar.Add($"{provider.Name} deactivated", Severity.Info);
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

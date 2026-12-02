@@ -1367,6 +1367,124 @@ public class BuildingGrain : Grain, IBuildingGrain
         UpdatedAtUtc = reg.UpdatedAtUtc
     };
 
+    public Task<List<ServiceProviderInfo>> GetServiceProvidersAsync(bool includeInactive = false)
+    {
+        EnsureInitialized();
+        var list = _state.State.ServiceProviders.Values
+            .Where(p => includeInactive || p.IsActive)
+            .OrderByDescending(p => p.IsActive)
+            .ThenByDescending(p => p.Flag == ServiceProviderFlag.Preferred)
+            .ThenBy(p => p.Flag == ServiceProviderFlag.Avoid)
+            .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(MapProviderToInfo)
+            .ToList();
+        return Task.FromResult(list);
+    }
+
+    public async Task<ServiceProviderInfo> AddServiceProviderAsync(ServiceProviderRequest request)
+    {
+        EnsureInitialized();
+        var state = new ServiceProviderState
+        {
+            Id = Guid.NewGuid(),
+            IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow
+        };
+        ApplyServiceProvider(state, request);
+        _state.State.ServiceProviders[state.Id] = state;
+        _state.State.UpdatedAt = DateTime.UtcNow;
+        await _state.WriteStateAsync();
+        return MapProviderToInfo(state);
+    }
+
+    public async Task<ServiceProviderInfo> UpdateServiceProviderAsync(Guid providerId, ServiceProviderRequest request)
+    {
+        EnsureInitialized();
+        if (!_state.State.ServiceProviders.TryGetValue(providerId, out var state) || !state.IsActive)
+            throw new KeyNotFoundException($"Service provider {providerId} not found");
+
+        ApplyServiceProvider(state, request);
+        _state.State.UpdatedAt = DateTime.UtcNow;
+        await _state.WriteStateAsync();
+        return MapProviderToInfo(state);
+    }
+
+    public async Task RemoveServiceProviderAsync(Guid providerId)
+    {
+        EnsureInitialized();
+        if (!_state.State.ServiceProviders.TryGetValue(providerId, out var state))
+            throw new KeyNotFoundException($"Service provider {providerId} not found");
+
+        if (state.IsActive)
+        {
+            state.IsActive = false;
+            _state.State.UpdatedAt = DateTime.UtcNow;
+            await _state.WriteStateAsync();
+        }
+    }
+
+    private void ApplyServiceProvider(ServiceProviderState state, ServiceProviderRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name))
+            throw new ArgumentException("Provider name is required.", nameof(request));
+        if (request.Rating is < 1 or > 5)
+            throw new ArgumentException("Rating must be between 1 and 5.", nameof(request));
+        if (!Enum.IsDefined(request.Flag))
+            throw new ArgumentException("Unknown provider flag.", nameof(request));
+
+        var categories = (request.Categories ?? new List<WorkOrderCategory>()).Distinct().ToList();
+        if (categories.Any(c => !Enum.IsDefined(c)))
+            throw new ArgumentException("Unknown service category.", nameof(request));
+
+        var name = request.Name.Trim();
+        if (_state.State.ServiceProviders.Values.Any(p =>
+                p.IsActive && p.Id != state.Id && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException($"A service provider named '{name}' already exists.");
+
+        state.Name = name;
+        state.ContactPerson = string.IsNullOrWhiteSpace(request.ContactPerson) ? null : request.ContactPerson.Trim();
+        state.Categories = categories;
+        state.Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
+        state.Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim();
+        state.Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim();
+        state.TaxId = string.IsNullOrWhiteSpace(request.TaxId) ? null : request.TaxId.Trim();
+        state.HasInsurance = request.HasInsurance;
+        state.InsuranceExpiresAtUtc = request.HasInsurance && request.InsuranceExpiresAtUtc is { } exp
+            ? UtcDateTime.Normalize(exp)
+            : null;
+        state.Rating = request.Rating;
+        state.Flag = request.Flag;
+        state.Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
+    }
+
+    private ServiceProviderInfo MapProviderToInfo(ServiceProviderState p)
+    {
+        var matchingOrders = _state.State.WorkOrders.Values
+            .Where(w => !string.IsNullOrWhiteSpace(w.AssignedToName) &&
+                        string.Equals(w.AssignedToName.Trim(), p.Name, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        return new ServiceProviderInfo
+        {
+            Id = p.Id,
+            Name = p.Name,
+            ContactPerson = p.ContactPerson,
+            Categories = p.Categories.ToList(),
+            Phone = p.Phone,
+            Email = p.Email,
+            Address = p.Address,
+            TaxId = p.TaxId,
+            HasInsurance = p.HasInsurance,
+            InsuranceExpiresAtUtc = p.InsuranceExpiresAtUtc,
+            Rating = p.Rating,
+            Flag = p.Flag,
+            Notes = p.Notes,
+            IsActive = p.IsActive,
+            WorkOrderCount = matchingOrders.Count,
+            TotalWorkOrderSpend = matchingOrders.Sum(w => w.ActualCost ?? 0m)
+        };
+    }
+
     private static KeyInfo MapKeyToInfo(KeyState k) => new()
     {
         Id = k.Id,
@@ -1447,6 +1565,7 @@ public class BuildingAggregateState
     [Id(21)] public Dictionary<Guid, DocumentState> Documents { get; set; } = new();
     [Id(22)] public Dictionary<Guid, DeadlineState> Deadlines { get; set; } = new();
     [Id(23)] public CommunityRegistrationState? Registration { get; set; }
+    [Id(24)] public Dictionary<Guid, ServiceProviderState> ServiceProviders { get; set; } = new();
 
     [Id(30)] public int WorkOrderYear { get; set; }
     [Id(31)] public int WorkOrderSequence { get; set; }

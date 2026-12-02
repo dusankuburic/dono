@@ -63,6 +63,11 @@ public interface IBuildingGrain : IGrainWithStringKey
 
     Task<CommunityRegistrationInfo> GetRegistrationAsync();
     Task<CommunityRegistrationInfo> UpdateRegistrationAsync(CommunityRegistrationRequest request);
+
+    Task<List<ServiceProviderInfo>> GetServiceProvidersAsync(bool includeInactive = false);
+    Task<ServiceProviderInfo> AddServiceProviderAsync(ServiceProviderRequest request);
+    Task<ServiceProviderInfo> UpdateServiceProviderAsync(Guid providerId, ServiceProviderRequest request);
+    Task RemoveServiceProviderAsync(Guid providerId);
 }
 
 [GenerateSerializer]
@@ -424,5 +429,51 @@ public record CommunityRegistrationRequest
     [Id(11)][MaxLength(1000)]
     public string? RejectionReason { get; init; }
     [Id(12)][MaxLength(2000)]
+    public string? Notes { get; init; }
+}
+
+[GenerateSerializer]
+public record ServiceProviderInfo
+{
+    [Id(0)] public Guid Id { get; init; }
+    [Id(1)] public string Name { get; init; } = string.Empty;
+    [Id(2)] public string? ContactPerson { get; init; }
+    [Id(3)] public List<WorkOrderCategory> Categories { get; init; } = new();
+    [Id(4)] public string? Phone { get; init; }
+    [Id(5)] public string? Email { get; init; }
+    [Id(6)] public string? Address { get; init; }
+    [Id(7)] public string? TaxId { get; init; }
+    [Id(8)] public bool HasInsurance { get; init; }
+    [Id(9)] public DateTime? InsuranceExpiresAtUtc { get; init; }
+    [Id(10)] public int? Rating { get; init; }
+    [Id(11)] public ServiceProviderFlag Flag { get; init; }
+    [Id(12)] public string? Notes { get; init; }
+    [Id(13)] public bool IsActive { get; init; } = true;
+    [Id(14)] public int WorkOrderCount { get; init; }
+    [Id(15)] public decimal TotalWorkOrderSpend { get; init; }
+}
+
+[GenerateSerializer]
+public record ServiceProviderRequest
+{
+    [Id(0)][Required, MaxLength(200)]
+    public string Name { get; init; } = string.Empty;
+    [Id(1)][MaxLength(150)]
+    public string? ContactPerson { get; init; }
+    [Id(2)] public List<WorkOrderCategory> Categories { get; init; } = new();
+    [Id(3)][Phone, MaxLength(30)]
+    public string? Phone { get; init; }
+    [Id(4)][EmailAddress, MaxLength(200)]
+    public string? Email { get; init; }
+    [Id(5)][MaxLength(300)]
+    public string? Address { get; init; }
+    [Id(6)][MaxLength(50)]
+    public string? TaxId { get; init; }
+    [Id(7)] public bool HasInsurance { get; init; }
+    [Id(8)] public DateTime? InsuranceExpiresAtUtc { get; init; }
+    [Id(9)][Range(1, 5)]
+    public int? Rating { get; init; }
+    [Id(10)] public ServiceProviderFlag Flag { get; init; }
+    [Id(11)][MaxLength(2000)]
     public string? Notes { get; init; }
 }
