@@ -80,6 +80,7 @@ public class WorkOrderState
     [Id(15)] public DateTime? CompletedAt { get; set; }
     [Id(16)] public string? ReportedByName { get; set; }
     [Id(17)] public List<WorkOrderNoteState> Notes { get; set; } = new();
+    [Id(18)] public string? AssignedToName { get; set; }
 }
 
 [GenerateSerializer]

@@ -410,6 +410,30 @@ public class BuildingsController : ControllerBase
         return Ok(result);
     }
 
+    [HttpPatch("{buildingId}/workorders/{workOrderId:guid}")]
+    [Authorize(Policy = AuthPolicies.ManageOnly)]
+    [Authorize(Policy = AuthPolicies.BuildingAccess)]
+    public async Task<ActionResult<WorkOrderInfo>> UpdateWorkOrderDetails(
+        string buildingId,
+        Guid workOrderId,
+        [FromBody] UpdateWorkOrderDetailsRequest request)
+    {
+        var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
+        var before = (await grain.GetWorkOrdersAsync()).FirstOrDefault(w => w.Id == workOrderId)
+            ?? throw new KeyNotFoundException($"Work order '{workOrderId}' not found");
+        var result = await grain.UpdateWorkOrderDetailsAsync(workOrderId, request, UserDisplayName());
+
+        if (!before.IsEmergency && result.IsEmergency)
+        {
+            await _notifications.NotifyBuildingManagersAsync(buildingId, NotificationType.WorkOrder,
+                $"Escalated to emergency: {result.ReferenceNumber} — {result.Title}",
+                "48-hour intervention deadline has started.",
+                "/workorders", User.FindFirst("email")?.Value);
+        }
+
+        return Ok(result);
+    }
+
     private string? UserDisplayName() =>
         User.FindFirst("name")?.Value is { Length: > 0 } name ? name : User.FindFirst("email")?.Value;
 

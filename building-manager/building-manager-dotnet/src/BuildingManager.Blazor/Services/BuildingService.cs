@@ -197,6 +197,14 @@ public class BuildingService : IBuildingService
             ?? throw new InvalidOperationException("The API returned an empty work order response.");
     }
 
+    public async Task<WorkOrderInfo> UpdateWorkOrderDetailsAsync(string buildingId, Guid workOrderId, UpdateWorkOrderDetailsRequest request)
+    {
+        var response = await _httpClient.PatchAsJsonAsync($"{Building(buildingId)}/workorders/{workOrderId}", request);
+        await ApiErrors.EnsureSuccessAsync(response, "Could not update the work order details.");
+        return await response.Content.ReadFromJsonAsync<WorkOrderInfo>()
+            ?? throw new InvalidOperationException("The API returned an empty work order response.");
+    }
+
     public async Task<FinancialSummary> GetFinancialSummaryAsync(string buildingId)
     {
         var response = await _httpClient.GetAsync($"{Building(buildingId)}/finance/summary");

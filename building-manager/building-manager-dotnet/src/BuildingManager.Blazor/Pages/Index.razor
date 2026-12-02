@@ -3,6 +3,7 @@
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
 @inject IBuildingAccessService Access
+@inject IDeadlineService DeadlineService
 
 <PageTitle>Dashboard</PageTitle>
 
@@ -82,11 +83,127 @@ else
             </MudPaper>
         </MudItem>
     </MudGrid>
+
+    @if (_emergencies.Count > 0)
+    {
+        <MudPaper Class="pa-4 mt-4" Elevation="2" Style="border-left: 4px solid var(--mud-palette-error);">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@Icons.Material.Filled.Warning" Color="Color.Error" />
+                    <MudText Typo="Typo.h6">Active emergencies (@_emergencies.Count)</MudText>
+                </MudStack>
+                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Href="/workorders">Open work orders</MudButton>
+            </MudStack>
+            @foreach (var w in _emergencies.Take(5))
+            {
+                var deadline = w.EmergencyDeadline ?? w.CreatedAt.AddHours(48);
+                var overdue = deadline < DateTime.UtcNow;
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="py-1">
+                    <div>
+                        <MudText Typo="Typo.body2"><b>@w.ReferenceNumber</b> — @w.Title@(w.UnitNumber is null ? "" : $" (unit {w.UnitNumber})")</MudText>
+                    </div>
+                    <MudChip Size="Size.Small" Color="@(overdue ? Color.Error : Color.Warning)">
+                        @(overdue ? $"48h passed {BuildingLabels.Relative(deadline)}" : $"due {BuildingLabels.Relative(deadline)}")
+                    </MudChip>
+                </MudStack>
+            }
+        </MudPaper>
+    }
+
+    <MudGrid Class="mt-2">
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Elevation="2" Style="height: 100%;">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+                    <MudText Typo="Typo.h6">Work orders by status</MudText>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Href="/workorders">View all</MudButton>
+                </MudStack>
+                @if (_openOrdersByStatus.Count == 0)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">No open work orders.</MudText>
+                }
+                else
+                {
+                    <MudStack Row="true" Spacing="1" Style="flex-wrap: wrap;">
+                        @foreach (var (status, count) in _openOrdersByStatus)
+                        {
+                            var (label, color) = BuildingLabels.WorkOrderStatus(status);
+                            <MudChip Size="Size.Small" Color="@color">@label: @count</MudChip>
+                        }
+                    </MudStack>
+                }
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Elevation="2" Style="height: 100%;">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+                    <MudText Typo="Typo.h6">Keys overdue</MudText>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Href="/keys">Manage keys</MudButton>
+                </MudStack>
+                @if (_overdueKeys.Count == 0)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">No keys are overdue for return.</MudText>
+                }
+                else
+                {
+                    @foreach (var key in _overdueKeys.Take(5))
+                    {
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="py-1">
+                            <MudText Typo="Typo.body2">
+                                <b>@key.Identifier</b> — @key.CurrentCheckout?.RecipientName
+                            </MudText>
+                            <MudChip Size="Size.Small" Color="Color.Error">
+                                overdue @BuildingLabels.Relative(key.CurrentCheckout!.ExpectedReturn).Replace(" ago", "")
+                            </MudChip>
+                        </MudStack>
+                    }
+                }
+            </MudPaper>
+        </MudItem>
+
+        @if (_canManage)
+        {
+            <MudItem xs="12">
+                <MudPaper Class="pa-4" Elevation="2">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+                        <MudText Typo="Typo.h6">Legal deadlines</MudText>
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Href="/deadlines">All deadlines</MudButton>
+                    </MudStack>
+                    @if (_deadlines.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">No open legal deadlines.</MudText>
+                    }
+                    else
+                    {
+                        @foreach (var d in _deadlines.Take(5))
+                        {
+                            var (text, color) = DeadlineStatus(d);
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="py-1">
+                                <MudText Typo="Typo.body2">@d.Title</MudText>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">@d.DueAtUtc.ToLocalTime().ToString("yyyy-MM-dd")</MudText>
+                                    <MudChip Size="Size.Small" Color="@color">@text</MudChip>
+                                </MudStack>
+                            </MudStack>
+                        }
+                    }
+                </MudPaper>
+            </MudItem>
+        }
+    </MudGrid>
 }
 
 <MudText Typo="Typo.h5" Class="mt-6 mb-4">Quick Actions</MudText>
 
 <MudGrid>
+    @if (!_noBuildings)
+    {
+        <MudItem xs="12" sm="6" md="3">
+            <MudButton Variant="Variant.Filled" Color="Color.Warning" StartIcon="@Icons.Material.Filled.ReportProblem" Href="/workorders?new=1" FullWidth="true">
+                Report a problem
+            </MudButton>
+        </MudItem>
+    }
     @if (_canCreateBuildings)
     {
         <MudItem xs="12" sm="6" md="3">
@@ -120,7 +237,13 @@ else
     private bool _loading = true;
     private bool _noBuildings;
     private bool _canCreateBuildings;
+    private bool _canManage;
     private string? _loadError;
+
+    private List<WorkOrderInfo> _emergencies = new();
+    private List<(WorkOrderStatus Status, int Count)> _openOrdersByStatus = new();
+    private List<KeyInfo> _overdueKeys = new();
+    private List<DeadlineInfo> _deadlines = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -137,6 +260,7 @@ else
                 return;
             }
 
+            _canManage = await Access.CanManageAsync(selectedId);
             var summary = buildings.FirstOrDefault(b => b.Id == selectedId)
                           ?? await BuildingService.GetBuildingAsync(selectedId);
             if (summary != null)
@@ -145,6 +269,8 @@ else
                 _openWorkOrders = summary.OpenWorkOrders;
                 _keysOut = summary.KeysCheckedOut;
             }
+
+            await LoadWidgetsAsync(selectedId);
         }
         catch (Exception ex)
         {
@@ -154,5 +280,67 @@ else
         {
             _loading = false;
         }
+    }
+
+    private async Task LoadWidgetsAsync(string buildingId)
+    {
+        try
+        {
+            var orders = (await BuildingService.GetWorkOrdersAsync(buildingId)).ToList();
+            var open = orders.Where(w => BuildingLabels.IsOpen(w.Status)).ToList();
+            _emergencies = open.Where(w => w.IsEmergency)
+                .OrderBy(w => w.EmergencyDeadline ?? w.CreatedAt.AddHours(48))
+                .ToList();
+            _openOrdersByStatus = open
+                .GroupBy(w => w.Status)
+                .OrderBy(g => (int)g.Key)
+                .Select(g => (g.Key, g.Count()))
+                .ToList();
+        }
+        catch
+        {
+
+        }
+
+        try
+        {
+            var now = DateTime.UtcNow;
+            _overdueKeys = (await BuildingService.GetKeysAsync(buildingId))
+                .Where(k => k.CurrentCheckout is { } c && c.ExpectedReturn < now)
+                .OrderBy(k => k.CurrentCheckout!.ExpectedReturn)
+                .ToList();
+        }
+        catch
+        {
+
+        }
+
+        if (_canManage)
+        {
+            try
+            {
+                _deadlines = (await DeadlineService.GetAsync(buildingId))
+                    .Where(d => d.CompletedAtUtc is null)
+                    .OrderBy(d => d.DueAtUtc)
+                    .ToList();
+            }
+            catch
+            {
+
+            }
+        }
+    }
+
+    private static (string Text, Color Color) DeadlineStatus(DeadlineInfo deadline)
+    {
+        var days = (deadline.DueAtUtc.ToLocalTime().Date - DateTime.Today).Days;
+        if (days < 0)
+            return ("Overdue", Color.Error);
+        if (days == 0)
+            return ("Due today", Color.Error);
+        if (days == 1)
+            return ("Due tomorrow", Color.Error);
+        var color = days <= 3 ? Color.Warning : days <= 7 ? Color.Info : Color.Default;
+        return ($"In {days} days", color);
     }
 }

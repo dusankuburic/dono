@@ -651,6 +651,75 @@ public class BuildingGrain : Grain, IBuildingGrain
         return MapWorkOrderToInfo(workOrder);
     }
 
+    public async Task<WorkOrderInfo> UpdateWorkOrderDetailsAsync(
+        Guid workOrderId, UpdateWorkOrderDetailsRequest request, string? authorName = null)
+    {
+        EnsureInitialized();
+        if (!_state.State.WorkOrders.TryGetValue(workOrderId, out var workOrder))
+            throw new KeyNotFoundException($"Work order {workOrderId} not found");
+
+        if (workOrder.Status is WorkOrderStatus.Completed or WorkOrderStatus.Cancelled)
+            throw new InvalidOperationException(
+                $"Work order {workOrder.ReferenceNumber} is already {workOrder.Status} and can no longer be changed");
+
+        if (request.EstimatedCost is < 0)
+            throw new ArgumentException("Estimated cost cannot be negative.", nameof(request));
+        if (request.ActualCost is < 0)
+            throw new ArgumentException("Actual cost cannot be negative.", nameof(request));
+
+        var now = DateTime.UtcNow;
+        var changes = new List<string>();
+
+        var assigned = string.IsNullOrWhiteSpace(request.AssignedToName) ? null : request.AssignedToName.Trim();
+        if (!string.Equals(workOrder.AssignedToName, assigned, StringComparison.Ordinal))
+        {
+            workOrder.AssignedToName = assigned;
+            changes.Add(assigned is null ? "Unassigned" : $"Assigned to {assigned}");
+        }
+
+        if (workOrder.EstimatedCost != request.EstimatedCost)
+        {
+            workOrder.EstimatedCost = request.EstimatedCost;
+            if (request.EstimatedCost is { } est)
+                changes.Add($"Estimated cost: {est:N2} RSD");
+        }
+
+        if (workOrder.ActualCost != request.ActualCost)
+        {
+            workOrder.ActualCost = request.ActualCost;
+            if (request.ActualCost is { } act)
+                changes.Add($"Actual cost: {act:N2} RSD");
+        }
+
+        if (request.EscalateToEmergency && !workOrder.IsEmergency)
+        {
+            workOrder.IsEmergency = true;
+            workOrder.Priority = Priority.Emergency;
+            workOrder.EmergencyDeadline = now.AddHours(48);
+            changes.Add("Escalated to emergency (48-hour deadline started)");
+        }
+
+        var noteText = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
+        if (changes.Count == 0 && noteText is null)
+            return MapWorkOrderToInfo(workOrder);
+
+        var combined = noteText is null
+            ? string.Join("; ", changes)
+            : changes.Count == 0 ? noteText : $"{string.Join("; ", changes)}. {noteText}";
+
+        workOrder.Notes.Add(new WorkOrderNoteState
+        {
+            At = now,
+            AuthorName = authorName,
+            Text = combined
+        });
+
+        _state.State.UpdatedAt = now;
+        await _state.WriteStateAsync();
+
+        return MapWorkOrderToInfo(workOrder);
+    }
+
     public async Task<AnnouncementInfo> CreateAnnouncementAsync(AnnouncementInfo announcement)
     {
         EnsureInitialized();
@@ -1238,6 +1307,9 @@ public class BuildingGrain : Grain, IBuildingGrain
         CreatedAt = w.CreatedAt,
         CompletedAt = w.CompletedAt,
         EmergencyDeadline = w.EmergencyDeadline,
+        AssignedToName = w.AssignedToName,
+        EstimatedCost = w.EstimatedCost,
+        ActualCost = w.ActualCost,
         Notes = w.Notes.Select(n => new WorkOrderNoteInfo
         {
             At = n.At,

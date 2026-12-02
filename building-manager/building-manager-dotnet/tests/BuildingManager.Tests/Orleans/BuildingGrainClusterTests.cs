@@ -471,6 +471,46 @@ public class BuildingGrainClusterTests : IClassFixture<ClusterFixture>
     }
 
     [Fact]
+    public async Task WorkOrder_Details_Can_Be_Assigned_Costed_And_Escalated()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+
+        var wo = await grain.CreateWorkOrderAsync(new CreateWorkOrderRequest
+        {
+            Title = "Leaking roof pipe",
+            Description = "Water dripping down the hallway ceiling near apartment 4.",
+            Category = WorkOrderCategory.Plumbing,
+            Priority = Priority.Normal
+        });
+        wo.IsEmergency.Should().BeFalse();
+        wo.EmergencyDeadline.Should().BeNull();
+
+        var updated = await grain.UpdateWorkOrderDetailsAsync(wo.Id, new UpdateWorkOrderDetailsRequest
+        {
+            AssignedToName = "Vodovod Servis",
+            EstimatedCost = 15000m,
+            ActualCost = 14200m,
+            EscalateToEmergency = true
+        }, "Marija");
+
+        updated.AssignedToName.Should().Be("Vodovod Servis");
+        updated.EstimatedCost.Should().Be(15000m);
+        updated.ActualCost.Should().Be(14200m);
+        updated.IsEmergency.Should().BeTrue();
+        updated.Priority.Should().Be(Priority.Emergency);
+        updated.EmergencyDeadline.Should().NotBeNull();
+        updated.Notes.Should().ContainSingle(n => n.AuthorName == "Marija" && n.Text!.Contains("Escalated to emergency"));
+
+        var negCost = () => grain.UpdateWorkOrderDetailsAsync(wo.Id, new UpdateWorkOrderDetailsRequest { EstimatedCost = -1m });
+        await negCost.Should().ThrowAsync<ArgumentException>();
+
+        await grain.UpdateWorkOrderStatusAsync(wo.Id, WorkOrderStatus.Completed, "Done");
+        var closedEdit = () => grain.UpdateWorkOrderDetailsAsync(wo.Id, new UpdateWorkOrderDetailsRequest { AssignedToName = "Other" });
+        await closedEdit.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
     public async Task FeeStructure_Validation()
     {
         var grain = GetBuildingGrain();

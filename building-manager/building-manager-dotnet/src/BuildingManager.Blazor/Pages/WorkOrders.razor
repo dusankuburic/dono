@@ -3,6 +3,7 @@
 @inject IBuildingService BuildingService
 @inject IBuildingSelectionService BuildingSelection
 @inject IBuildingAccessService Access
+@inject IDialogService DialogService
 @inject ISnackbar Snackbar
 
 <PageTitle>Work Orders</PageTitle>
@@ -127,6 +128,18 @@ else
                 {
                     <MudChip Size="Size.Small">Unit @_selected.UnitNumber</MudChip>
                 }
+                @if (!string.IsNullOrWhiteSpace(_selected.AssignedToName))
+                {
+                    <MudChip Size="Size.Small" Icon="@Icons.Material.Filled.Engineering">Assigned: @_selected.AssignedToName</MudChip>
+                }
+                @if (_selected.EstimatedCost is { } est)
+                {
+                    <MudChip Size="Size.Small" Variant="Variant.Outlined">Est: @FinanceLabels.Money(est)</MudChip>
+                }
+                @if (_selected.ActualCost is { } act)
+                {
+                    <MudChip Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success">Actual: @FinanceLabels.Money(act)</MudChip>
+                }
             </MudStack>
 
             @if (EmergencyText(_selected) is { } emergency)
@@ -203,18 +216,63 @@ else
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3" Disabled="@(_busy || !HasUpdate)" OnClick="SaveUpdate">
                     @(_newStatus == _selected.Status ? "Add note" : "Update")
                 </MudButton>
+
+                <MudDivider Class="my-4" />
+                <MudText Typo="Typo.subtitle2" Class="mb-2">Assignment &amp; costs</MudText>
+                <MudGrid>
+                    <MudItem xs="12" md="4">
+                        <MudTextField @bind-Value="_assignedTo" Label="Assigned to (contractor / person)" MaxLength="200" Immediate="true" />
+                    </MudItem>
+                    <MudItem xs="6" md="4">
+                        <MudNumericField T="decimal?" @bind-Value="_estimatedCost" Label="Estimated cost (RSD)" Min="0" />
+                    </MudItem>
+                    <MudItem xs="6" md="4">
+                        <MudNumericField T="decimal?" @bind-Value="_actualCost" Label="Actual cost (RSD)" Min="0" />
+                    </MudItem>
+                </MudGrid>
+                <MudStack Row="true" Spacing="2" Class="mt-3" Style="flex-wrap: wrap;">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(_busy || !HasDetailsUpdate)" OnClick="SaveDetails">
+                        Save details
+                    </MudButton>
+                    @if (!_selected.IsEmergency)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Warning"
+                                   Disabled="@_busy" OnClick="EscalateSelected">
+                            Escalate to emergency
+                        </MudButton>
+                    }
+                </MudStack>
             }
         </MudPaper>
     }
 
-    <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Center" Class="mb-2">
-        <MudSelect T="string" Value="_filter" ValueChanged="SetFilter" Label="Show" Style="max-width: 240px;">
+    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-3" Style="flex-wrap: wrap;">
+        <MudTextField @bind-Value="_search" Placeholder="Search ref, title, unit, contractor" Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true" Style="min-width: 240px;" />
+        <MudSelect T="string" Value="_filter" ValueChanged="SetFilter" Label="Status" Style="min-width: 150px; max-width: 190px;">
             <MudSelectItem Value="@("open")">Open</MudSelectItem>
             <MudSelectItem Value="@("all")">All</MudSelectItem>
             @foreach (var status in Enum.GetValues<WorkOrderStatus>())
             {
                 <MudSelectItem Value="@status.ToString()">@BuildingLabels.WorkOrderStatus(status).Text</MudSelectItem>
             }
+        </MudSelect>
+        <MudSelect T="WorkOrderCategory?" @bind-Value="_categoryFilter" Label="Category" Clearable="true" Style="min-width: 150px; max-width: 190px;">
+            @foreach (var category in Enum.GetValues<WorkOrderCategory>())
+            {
+                <MudSelectItem T="WorkOrderCategory?" Value="@category">@BuildingLabels.Category(category)</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="Priority?" @bind-Value="_priorityFilter" Label="Urgency" Clearable="true" Style="min-width: 130px; max-width: 160px;">
+            @foreach (var priority in Enum.GetValues<Priority>())
+            {
+                <MudSelectItem T="Priority?" Value="@priority">@BuildingLabels.Priority(priority).Text</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="string" @bind-Value="_sort" Label="Sort" Style="min-width: 160px; max-width: 190px;">
+            <MudSelectItem Value="@("urgency")">Urgency &amp; newest</MudSelectItem>
+            <MudSelectItem Value="@("newest")">Newest first</MudSelectItem>
+            <MudSelectItem Value="@("oldest")">Oldest first</MudSelectItem>
         </MudSelect>
         <MudText Typo="Typo.body2" Color="Color.Secondary">@Filtered.Count() work order(s)</MudText>
     </MudStack>
@@ -266,6 +324,9 @@ else
 }
 
 @code {
+    [SupplyParameterFromQuery(Name = "new")]
+    public int? NewReport { get; set; }
+
     private string? _buildingId;
     private bool _noBuildings;
     private string? _loadError;
@@ -277,6 +338,10 @@ else
     private List<UnitInfo> _units = new();
     private List<ResidentInfo> _residents = new();
     private string _filter = "open";
+    private WorkOrderCategory? _categoryFilter;
+    private Priority? _priorityFilter;
+    private string? _search;
+    private string _sort = "urgency";
 
     private ReportForm? _report;
     private string? _reportError;
@@ -284,6 +349,9 @@ else
     private WorkOrderInfo? _selected;
     private WorkOrderStatus _newStatus;
     private string? _note;
+    private string? _assignedTo;
+    private decimal? _estimatedCost;
+    private decimal? _actualCost;
     private string? _updateError;
 
     private sealed class ReportForm
@@ -301,14 +369,50 @@ else
             ? $"{r.FirstName} {r.LastName}" + (r.UnitNumber is null ? "" : $" (unit {r.UnitNumber})")
             : "Me";
 
-    private IEnumerable<WorkOrderInfo> Filtered => _filter switch
+    private IEnumerable<WorkOrderInfo> Filtered
     {
-        "all" => _workOrders,
-        "open" => _workOrders.Where(w => BuildingLabels.IsOpen(w.Status)),
-        _ => Enum.TryParse<WorkOrderStatus>(_filter, out var status) ? _workOrders.Where(w => w.Status == status) : _workOrders
-    };
+        get
+        {
+            IEnumerable<WorkOrderInfo> query = _filter switch
+            {
+                "all" => _workOrders,
+                "open" => _workOrders.Where(w => BuildingLabels.IsOpen(w.Status)),
+                _ => Enum.TryParse<WorkOrderStatus>(_filter, out var status) ? _workOrders.Where(w => w.Status == status) : _workOrders
+            };
+
+            if (_categoryFilter is { } category)
+                query = query.Where(w => w.Category == category);
+            if (_priorityFilter is { } priority)
+                query = query.Where(w => w.Priority == priority);
+            if (!string.IsNullOrWhiteSpace(_search))
+            {
+                var term = _search.Trim();
+                query = query.Where(w =>
+                    w.ReferenceNumber.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    w.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    w.Description.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (w.UnitNumber?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (w.AssignedToName?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));
+            }
+
+            return _sort switch
+            {
+                "oldest" => query.OrderBy(w => w.CreatedAt),
+                "newest" => query.OrderByDescending(w => w.CreatedAt),
+                _ => query
+                    .OrderByDescending(w => w.IsEmergency && BuildingLabels.IsOpen(w.Status))
+                    .ThenByDescending(w => (int)w.Priority)
+                    .ThenByDescending(w => w.CreatedAt)
+            };
+        }
+    }
 
     private bool HasUpdate => _selected is not null && (_newStatus != _selected.Status || !string.IsNullOrWhiteSpace(_note));
+
+    private bool HasDetailsUpdate => _selected is not null && (
+        !string.Equals(string.IsNullOrWhiteSpace(_assignedTo) ? null : _assignedTo.Trim(), _selected.AssignedToName, StringComparison.Ordinal) ||
+        _estimatedCost != _selected.EstimatedCost ||
+        _actualCost != _selected.ActualCost);
 
     private static string Local(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 
@@ -349,6 +453,11 @@ else
                 _residents = (await BuildingService.GetResidentsAsync(_buildingId))
                     .OrderBy(r => r.LastName).ThenBy(r => r.FirstName).ToList();
             }
+
+            if (NewReport == 1)
+            {
+                StartReport();
+            }
         }
         catch (Exception ex)
         {
@@ -376,6 +485,9 @@ else
         _selected = workOrder;
         _newStatus = workOrder.Status;
         _note = null;
+        _assignedTo = workOrder.AssignedToName;
+        _estimatedCost = workOrder.EstimatedCost;
+        _actualCost = workOrder.ActualCost;
         _updateError = null;
     }
 
@@ -441,6 +553,72 @@ else
             var updated = await BuildingService.UpdateWorkOrderStatusAsync(
                 _buildingId, _selected.Id, _newStatus, string.IsNullOrWhiteSpace(_note) ? null : _note.Trim());
             Snackbar.Add($"{updated.ReferenceNumber} updated", Severity.Success);
+            await LoadWorkOrders();
+            Select(_workOrders.FirstOrDefault(w => w.Id == updated.Id) ?? updated);
+        }
+        catch (Exception ex)
+        {
+            _updateError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveDetails()
+    {
+        if (_selected is null || _buildingId is null)
+            return;
+
+        _busy = true;
+        _updateError = null;
+        try
+        {
+            var updated = await BuildingService.UpdateWorkOrderDetailsAsync(_buildingId, _selected.Id, new UpdateWorkOrderDetailsRequest
+            {
+                AssignedToName = string.IsNullOrWhiteSpace(_assignedTo) ? null : _assignedTo.Trim(),
+                EstimatedCost = _estimatedCost,
+                ActualCost = _actualCost
+            });
+            Snackbar.Add($"{updated.ReferenceNumber} details saved", Severity.Success);
+            await LoadWorkOrders();
+            Select(_workOrders.FirstOrDefault(w => w.Id == updated.Id) ?? updated);
+        }
+        catch (Exception ex)
+        {
+            _updateError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task EscalateSelected()
+    {
+        if (_selected is null || _buildingId is null || _selected.IsEmergency)
+            return;
+
+        var confirmed = await DialogService.ShowMessageBox(
+            "Escalate to emergency",
+            $"Escalate {_selected.ReferenceNumber} ({_selected.Title}) to an emergency? This starts the 48-hour statutory intervention deadline.",
+            yesText: "Escalate", cancelText: "Cancel");
+        if (confirmed != true)
+            return;
+
+        _busy = true;
+        _updateError = null;
+        try
+        {
+            var updated = await BuildingService.UpdateWorkOrderDetailsAsync(_buildingId, _selected.Id, new UpdateWorkOrderDetailsRequest
+            {
+                AssignedToName = _selected.AssignedToName,
+                EstimatedCost = _selected.EstimatedCost,
+                ActualCost = _selected.ActualCost,
+                EscalateToEmergency = true
+            });
+            Snackbar.Add($"{updated.ReferenceNumber} escalated to emergency", Severity.Warning);
             await LoadWorkOrders();
             Select(_workOrders.FirstOrDefault(w => w.Id == updated.Id) ?? updated);
         }

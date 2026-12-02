@@ -38,6 +38,7 @@ public interface IBuildingService
     Task<IEnumerable<WorkOrderInfo>> GetWorkOrdersAsync(string buildingId, WorkOrderStatus? status = null);
     Task<WorkOrderInfo> CreateWorkOrderAsync(string buildingId, CreateWorkOrderRequest request);
     Task<WorkOrderInfo> UpdateWorkOrderStatusAsync(string buildingId, Guid workOrderId, WorkOrderStatus status, string? notes);
+    Task<WorkOrderInfo> UpdateWorkOrderDetailsAsync(string buildingId, Guid workOrderId, UpdateWorkOrderDetailsRequest request);
     Task<FinancialSummary> GetFinancialSummaryAsync(string buildingId);
 
     Task<List<BuildingMember>> GetMembersAsync(string buildingId);

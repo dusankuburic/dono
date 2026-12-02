@@ -139,6 +139,8 @@ else
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
                             The key will be marked @_condition.ToLowerInvariant() and can't be handed out until you mark it available again.
                         </MudAlert>
+                        <MudCheckBox T="bool" @bind-Checked="_createReplacementWorkOrder" Class="mt-1"
+                                     Label="Also open a high-priority replacement work order" />
                     }
                     break;
 
@@ -297,6 +299,12 @@ else
                         <MudIconButton Icon="@Icons.Material.Filled.ReportProblem" Size="Size.Small" Title="Change status" Disabled="@_busy"
                                        OnClick="@(() => Open(Panel.Status, context))" />
                     }
+                    @if (context.Status is KeyStatus.Lost or KeyStatus.Damaged)
+                    {
+                        <MudIconButton Icon="@Icons.Material.Filled.Build" Size="Size.Small" Color="Color.Warning"
+                                       Title="Create replacement work order" Disabled="@_busy"
+                                       OnClick="@(() => CreateReplacementWorkOrder(context))" />
+                    }
                     <MudIconButton Icon="@Icons.Material.Filled.History" Size="Size.Small" Title="History" Disabled="@_busy"
                                    OnClick="@(() => Open(Panel.History, context))" />
                 </MudTd>
@@ -355,6 +363,7 @@ else
     private TimeSpan? _returnTime;
 
     private string _condition = "Good";
+    private bool _createReplacementWorkOrder = true;
     private string? _notes;
     private KeyStatus _status = KeyStatus.Available;
 
@@ -466,6 +475,7 @@ else
                 break;
             case Panel.Checkin:
                 _condition = "Good";
+                _createReplacementWorkOrder = true;
                 break;
             case Panel.Status:
                 _status = key.Status;
@@ -540,8 +550,17 @@ else
                     break;
 
                 case Panel.Checkin:
-                    await BuildingService.CheckinKeyAsync(_buildingId, _selected!.Id, _condition, _notes);
-                    Snackbar.Add($"{_selected.Identifier} checked in", Severity.Success);
+                    var checkedInKey = _selected!;
+                    await BuildingService.CheckinKeyAsync(_buildingId, checkedInKey.Id, _condition, _notes);
+                    if (_condition is "Lost" or "Damaged" && _createReplacementWorkOrder)
+                    {
+                        var wo = await BuildingService.CreateWorkOrderAsync(_buildingId, BuildReplacementRequest(checkedInKey, _condition, _notes));
+                        Snackbar.Add($"{checkedInKey.Identifier} marked {_condition.ToLowerInvariant()} and work order {wo.ReferenceNumber} created", Severity.Warning);
+                    }
+                    else
+                    {
+                        Snackbar.Add($"{checkedInKey.Identifier} checked in", Severity.Success);
+                    }
                     break;
 
                 case Panel.Status:
@@ -585,5 +604,41 @@ else
                 break;
         }
         return null;
+    }
+
+    private async Task CreateReplacementWorkOrder(KeyInfo key)
+    {
+        if (_buildingId is null)
+            return;
+
+        _busy = true;
+        try
+        {
+            var reason = key.Status == KeyStatus.Lost ? "Lost" : "Damaged";
+            var wo = await BuildingService.CreateWorkOrderAsync(_buildingId, BuildReplacementRequest(key, reason, key.StatusNote));
+            Snackbar.Add($"Replacement work order {wo.ReferenceNumber} created for key {key.Identifier}", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static CreateWorkOrderRequest BuildReplacementRequest(KeyInfo key, string condition, string? notes)
+    {
+        var unit = string.IsNullOrWhiteSpace(key.UnitNumber) ? "" : $" (unit {key.UnitNumber})";
+        var extra = string.IsNullOrWhiteSpace(notes) ? "" : $" Notes: {notes.Trim()}.";
+        return new CreateWorkOrderRequest
+        {
+            Title = $"Replace {condition.ToLowerInvariant()} key {key.Identifier}",
+            Description = $"Key {key.Identifier} ({BuildingLabels.KeyType(key.Type)}){unit} was reported {condition.ToLowerInvariant()} and needs replacement or lock re-keying.{extra}",
+            Category = WorkOrderCategory.EntranceIntercom,
+            Priority = Priority.High,
+            UnitNumber = key.UnitNumber
+        };
     }
 }
