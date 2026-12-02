@@ -1,3 +1,4 @@
+using System.Globalization;
 using BuildingManager.Orleans.Interfaces;
 using ClosedXML.Excel;
 using QuestPDF.Fluent;
@@ -13,7 +14,7 @@ public class FinanceReportGenerator
     public byte[] FeeStatusPdf(BuildingSummary building, MonthPaymentStatus status)
     {
         var due = status.Units.Sum(u => u.Expected);
-        var paid = status.Units.Sum(u => Math.Min(u.Paid, u.Expected));
+        var paid = status.Units.Sum(u => u.Paid);
 
         return Document.Create(container =>
         {
@@ -34,7 +35,7 @@ public class FinanceReportGenerator
                 {
                     column.Item().Text(text =>
                     {
-                        text.Span($"{paid:N2} RSD of {due:N2} RSD collected").SemiBold();
+                        text.Span($"{Number(paid)} RSD of {Number(due)} RSD collected").SemiBold();
                         text.Span(status.FeeName is null
                             ? " — no fee was in force this month"
                             : $" — fee \"{status.FeeName}\"");
@@ -62,16 +63,16 @@ public class FinanceReportGenerator
 
                         foreach (var unit in status.Units)
                         {
-                            Row(table, unit.UnitNumber, $"{unit.AreaM2:0.##}", $"{unit.Expected:N2}",
-                                $"{unit.Paid:N2}", StandingLabel(unit));
+                            Row(table, unit.UnitNumber, Number(unit.AreaM2), Number(unit.Expected),
+                                Number(unit.Paid), StandingLabel(unit));
                         }
 
-                        Row(table, "Total", "", $"{due:N2}", $"{paid:N2}", "");
+                        Row(table, "Total", "", Number(due), Number(paid), "");
                     });
                 });
 
                 page.Footer().AlignRight()
-                    .Text($"Generated {DateTime.UtcNow:dd.MM.yyyy} · Building Manager")
+                    .Text($"Generated {DateTime.UtcNow.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)} · Building Manager")
                     .FontSize(8).FontColor(Colors.Grey.Darken1);
             });
         }).GeneratePdf();
@@ -111,7 +112,7 @@ public class FinanceReportGenerator
         sheet.Cell(row, 1).Style.Font.SetBold();
         sheet.Cell(row, 3).Value = status.Units.Sum(u => u.Expected);
         sheet.Cell(row, 3).Style.Font.SetBold();
-        sheet.Cell(row, 4).Value = status.Units.Sum(u => Math.Min(u.Paid, u.Expected));
+        sheet.Cell(row, 4).Value = status.Units.Sum(u => u.Paid);
         sheet.Cell(row, 4).Style.Font.SetBold();
         for (var column = 3; column <= 4; column++)
         {
@@ -123,6 +124,8 @@ public class FinanceReportGenerator
         workbook.SaveAs(stream);
         return stream.ToArray();
     }
+
+    private static string Number(decimal value) => value.ToString("N2", CultureInfo.InvariantCulture);
 
     private static string[] Header() => new[] { "Unit", "Area (m²)", "Due (RSD)", "Paid (RSD)", "Standing" };
 

@@ -54,7 +54,9 @@ else
                 </MudItem>
                 <MudItem xs="12">
                     <MudTextField @bind-Value="_report.Description" Label="Details" Lines="4" MaxLength="2000" Counter="2000"
-                                  Variant="Variant.Outlined" Immediate="true"
+                                  Variant="Variant.Outlined" Immediate="true" Required="true"
+                                  Error="@(_reportError is null && _report.Description.Trim().Length > 0 && _report.Description.Trim().Length < CreateWorkOrderRequest.MinimumDescriptionLength)"
+                                  ErrorText="@($"At least {CreateWorkOrderRequest.MinimumDescriptionLength} characters, so the manager knows what to expect.")"
                                   Placeholder="Where exactly, since when, anything already tried" />
                 </MudItem>
                 <MudItem xs="6" md="3">
@@ -386,6 +388,11 @@ else
         if (string.IsNullOrWhiteSpace(_report.Title))
         {
             _reportError = "Describe the problem in a few words.";
+            return;
+        }
+        if (_report.Description.Trim().Length < CreateWorkOrderRequest.MinimumDescriptionLength)
+        {
+            _reportError = $"Describe the problem in at least {CreateWorkOrderRequest.MinimumDescriptionLength} characters.";
             return;
         }
 

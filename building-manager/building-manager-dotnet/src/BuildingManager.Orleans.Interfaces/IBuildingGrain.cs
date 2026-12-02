@@ -33,7 +33,7 @@ public interface IBuildingGrain : IGrainWithStringKey
     Task<WorkOrderInfo> UpdateWorkOrderStatusAsync(Guid workOrderId, WorkOrderStatus status, string? notes,
         string? authorName = null);
 
-    Task CreateAnnouncementAsync(AnnouncementInfo announcement);
+    Task<AnnouncementInfo> CreateAnnouncementAsync(AnnouncementInfo announcement);
     Task<IEnumerable<AnnouncementInfo>> GetAnnouncementsAsync(int limit = 20);
     Task<IEnumerable<AnnouncementInfo>> GetAnnouncementHistoryAsync();
     Task SetAnnouncementPinnedAsync(Guid announcementId, bool pinned);
@@ -205,9 +205,11 @@ public record WorkOrderNoteInfo
 [GenerateSerializer]
 public record CreateWorkOrderRequest
 {
+    public const int MinimumDescriptionLength = 10;
+
     [Id(0)][Required, MaxLength(200)]
     public string Title { get; init; } = string.Empty;
-    [Id(1)][MaxLength(2000)]
+    [Id(1)][Required, MinLength(MinimumDescriptionLength), MaxLength(2000)]
     public string Description { get; init; } = string.Empty;
     [Id(2)] public WorkOrderCategory Category { get; init; }
     [Id(3)] public Priority Priority { get; init; }

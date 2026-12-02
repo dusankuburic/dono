@@ -23,28 +23,24 @@ public class ReportService : IReportService
 
     public Task<DownloadedDocument> GetAssemblyNoticePdfAsync(string buildingId, Guid assemblyId) =>
         DownloadAsync($"/api/buildings/{Uri.EscapeDataString(buildingId)}/assemblies/{assemblyId}/notice/pdf",
-            "Could not download the notice.");
+            "Could not download the notice.", "notice.pdf");
 
     public Task<DownloadedDocument> GetAssemblyMinutesPdfAsync(string buildingId, Guid assemblyId) =>
         DownloadAsync($"/api/buildings/{Uri.EscapeDataString(buildingId)}/assemblies/{assemblyId}/minutes/pdf",
-            "Could not download the minutes.");
+            "Could not download the minutes.", "minutes.pdf");
 
     public Task<DownloadedDocument> GetFeeStatusPdfAsync(string buildingId, int year, int month) =>
         DownloadAsync($"/api/buildings/{Uri.EscapeDataString(buildingId)}/finance/status/pdf?year={year}&month={month}",
-            "Could not download the fee status.");
+            "Could not download the fee status.", "fee-status");
 
     public Task<DownloadedDocument> GetFeeStatusExcelAsync(string buildingId, int year, int month) =>
         DownloadAsync($"/api/buildings/{Uri.EscapeDataString(buildingId)}/finance/status/xlsx?year={year}&month={month}",
-            "Could not download the fee status.");
+            "Could not download the fee status.", "fee-status");
 
-    private async Task<DownloadedDocument> DownloadAsync(string url, string fallbackMessage)
+    private async Task<DownloadedDocument> DownloadAsync(string url, string fallbackMessage, string fallbackName)
     {
         var response = await _httpClient.GetAsync(url);
         await ApiErrors.EnsureSuccessAsync(response, fallbackMessage);
-        var content = await response.Content.ReadAsByteArrayAsync();
-        return new DownloadedDocument(
-            response.Content.Headers.ContentDisposition?.FileNameStar?.Trim('"') ?? "report",
-            response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
-            content);
+        return await DownloadedDocument.FromAsync(response, "report");
     }
 }

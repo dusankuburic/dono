@@ -129,6 +129,7 @@ public class AssemblyGrainClusterTests : IClassFixture<ClusterFixture>
         completed.PresentVotes.Should().Be(65m);
         completed.Attendance.Single(a => a.UnitNumber == "3").ProxyHolderName.Should().Be("Neighbour");
         completed.Agenda[2].IsFinalized.Should().BeTrue("informational items are closed on completion");
+        completed.Agenda[2].Result.Should().Be(VoteResult.NotApplicable, "nothing was voted on");
         completed.Notes.Should().Contain("Budget adopted");
 
         var listed = await GrainFactory.GetGrain<IAssemblyRegistryGrain>(buildingId).GetAssemblyIdsAsync();
@@ -186,6 +187,59 @@ public class AssemblyGrainClusterTests : IClassFixture<ClusterFixture>
     }
 
     [Fact]
+    public async Task Decisions_Are_Measured_Against_The_Votes_Present_Not_Only_Those_Cast()
+    {
+        var buildingId = await BuildingWithUnits();
+        var (grain, started) = await StartedAssembly(buildingId,
+            new AgendaItemDraft { Title = "Loan", VotingType = VotingType.TwoThirds },
+            new AgendaItemDraft { Title = "Pravilnik", VotingType = VotingType.Unanimous },
+            new AgendaItemDraft { Title = "Budget", VotingType = VotingType.Simple });
+        var (loan, rules, budget) = (started.Agenda[0].Id, started.Agenda[1].Id, started.Agenda[2].Id);
+
+        await grain.RecordAttendanceAsync(InPerson("1"));
+        await grain.RecordAttendanceAsync(InPerson("2"));
+        await grain.RecordAttendanceAsync(InPerson("3"));
+
+        await grain.RecordVoteAsync(loan, "1", VoteChoice.For);
+        await grain.RecordVoteAsync(loan, "2", VoteChoice.Against);
+        await grain.RecordVoteAsync(rules, "1", VoteChoice.For);
+        await grain.RecordVoteAsync(rules, "2", VoteChoice.For);
+        await grain.RecordVoteAsync(rules, "3", VoteChoice.Against);
+        await grain.RecordVoteAsync(budget, "1", VoteChoice.For);
+
+        (await grain.FinalizeAgendaItemAsync(loan)).Result.Should().Be(VoteResult.Failed,
+            "60 of the 100 present votes are fewer than two thirds, even though nobody else voted");
+        (await grain.FinalizeAgendaItemAsync(rules)).Result.Should().Be(VoteResult.Failed,
+            "one vote against blocks a unanimous decision");
+        (await grain.FinalizeAgendaItemAsync(budget)).Result.Should().Be(VoteResult.Failed,
+            "40 of 100 present votes is not a majority just because only 40 votes were cast");
+    }
+
+    [Fact]
+    public async Task Informational_Items_Are_Closed_Without_A_Vote_Result()
+    {
+        var buildingId = await BuildingWithUnits();
+        var (grain, started) = await StartedAssembly(buildingId,
+            new AgendaItemDraft { Title = "Manager report", RequiresVote = false });
+
+        var noted = await grain.FinalizeAgendaItemAsync(started.Agenda[0].Id);
+
+        noted.IsFinalized.Should().BeTrue();
+        noted.Result.Should().Be(VoteResult.NotApplicable);
+    }
+
+    [Fact]
+    public async Task An_Unknown_Session_Type_Is_Rejected()
+    {
+        var buildingId = await BuildingWithUnits();
+
+        var schedule = () => Assembly(buildingId).ScheduleAsync(Request() with { SessionType = (SessionType)99 });
+
+        await schedule.Should().ThrowAsync<ArgumentException>();
+        (await GrainFactory.GetGrain<IAssemblyRegistryGrain>(buildingId).GetAssemblyIdsAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task The_Meeting_Cannot_Start_Long_Before_The_Announced_Time()
     {
         var grain = Assembly(await BuildingWithUnits());
@@ -238,8 +292,9 @@ public class AssemblyGrainClusterTests : IClassFixture<ClusterFixture>
 
         await grain.FinalizeAgendaItemAsync(item);
         var removeVoter = () => grain.RemoveAttendanceAsync("1");
-        await removeVoter.Should().ThrowAsync<InvalidOperationException>("its vote decided an item");
-        await grain.RemoveAttendanceAsync("2");
+        await removeVoter.Should().ThrowAsync<InvalidOperationException>("voting has started");
+        var removeOther = () => grain.RemoveAttendanceAsync("2");
+        await removeOther.Should().ThrowAsync<InvalidOperationException>("attendance is fixed once an item is decided");
 
         await grain.CompleteAsync();
         var cancelCompleted = () => grain.CancelAsync();
@@ -254,7 +309,13 @@ public class AssemblyGrainClusterTests : IClassFixture<ClusterFixture>
         var buildingId = await BuildingWithUnits();
         var (grain, started) = await StartedAssembly(buildingId);
 
-        await GrainFactory.GetGrain<IBuildingGrain>(buildingId).AddOrUpdateUnitAsync(new UnitInfo
+        var building = GrainFactory.GetGrain<IBuildingGrain>(buildingId);
+        await building.AddOrUpdateUnitAsync(new UnitInfo
+        {
+            Id = Guid.NewGuid(), Number = "3", Floor = 1, AreaM2 = 100, OwnershipShare = 15m,
+            Type = UnitType.Apartment, Status = UnitStatus.OccupiedByOwner
+        });
+        await building.AddOrUpdateUnitAsync(new UnitInfo
         {
             Id = Guid.NewGuid(), Number = "4", Floor = 2, AreaM2 = 50, OwnershipShare = 10m,
             Type = UnitType.Apartment, Status = UnitStatus.OccupiedByOwner

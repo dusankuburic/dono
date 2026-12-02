@@ -6,6 +6,7 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
+@using BuildingManager.Core.Rules
 
 <PageTitle>Assembly</PageTitle>
 
@@ -206,6 +207,10 @@ else
                     <MudText Typo="Typo.body2" Class="mt-2">
                         For @Shares(item.VotesFor) · Against @Shares(item.VotesAgainst) · Abstain @Shares(item.VotesAbstain)
                     </MudText>
+                }
+                @if (item.RequiresVote && _a.QuorumAchieved == true)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">@Threshold(item)</MudText>
                 }
 
                 @if (_canManage && _a.Status == AssemblyStatus.InProgress && !item.IsFinalized)
@@ -529,6 +534,22 @@ else
     private static string Local(DateTime? utc) => utc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "";
 
     private static string Shares(decimal share) => $"{share:0.##}%";
+
+    private string Threshold(AgendaItemInfo item)
+    {
+        var present = _a!.PresentVotes;
+        var needed = AssemblyRules.VotesNeeded(item.VotingType, present);
+        var requirement = item.VotingType switch
+        {
+            VotingType.Unanimous => $"all {Shares(present)} of the present votes",
+            VotingType.TwoThirds => $"at least {Shares(needed)} of the {Shares(present)} present votes (two thirds)",
+            _ => $"more than {Shares(present / 2)} of the {Shares(present)} present votes"
+        };
+        var shortfall = item.IsFinalized && item.Result == VoteResult.Failed
+            ? $" Short by {Shares(Math.Max(0, needed - item.VotesFor))}."
+            : string.Empty;
+        return $"Needs {requirement}.{shortfall}";
+    }
 
     private static Color VoteColor(VoteChoice choice) => choice switch
     {

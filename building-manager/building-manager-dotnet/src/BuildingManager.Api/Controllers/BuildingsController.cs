@@ -3,6 +3,7 @@ using BuildingManager.Api.Authorization;
 using BuildingManager.Api.Reports;
 using BuildingManager.Api.Services;
 using BuildingManager.Core.Enums;
+using BuildingManager.Core.Time;
 using BuildingManager.Orleans.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -388,16 +389,16 @@ public class BuildingsController : ControllerBase
             CreatedBy = Guid.TryParse(User.FindFirst("sub")?.Value, out var userId) ? userId : Guid.Empty,
             CreatedByName = User.FindFirst("name")?.Value
         };
-        await grain.CreateAnnouncementAsync(announcement);
+        var stored = await grain.CreateAnnouncementAsync(announcement);
 
-        if (announcement.ScheduledFor is not { } scheduledFor || scheduledFor <= DateTime.UtcNow)
+        if (stored.SentAt is not null)
         {
             await _notifications.NotifyBuildingMembersAsync(buildingId, NotificationType.Announcement,
                 $"Announcement: {request.Title.Trim()}", Preview(request.Content), "/announcements",
                 User.FindFirst("email")?.Value);
         }
 
-        return StatusCode(StatusCodes.Status201Created, announcement);
+        return StatusCode(StatusCodes.Status201Created, stored);
     }
 
     private static string? Preview(string content)
@@ -432,10 +433,11 @@ public class BuildingsController : ControllerBase
 
     [HttpGet("{buildingId}/finance/summary")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
-    public async Task<ActionResult<FinancialSummary>> GetFinancialSummary(string buildingId)
+    public async Task<ActionResult<FinancialSummary>> GetFinancialSummary(string buildingId,
+        [FromQuery] DateTime? from, [FromQuery] DateTime? to)
     {
         var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
-        var summary = await grain.GetFinancialSummaryAsync();
+        var summary = await grain.GetFinancialSummaryAsync(from, to);
         return Ok(summary);
     }
 
@@ -447,6 +449,9 @@ public class BuildingsController : ControllerBase
         var grain = _grainFactory.GetGrain<IBuildingGrain>(buildingId);
         var unitNumber = request.UnitNumber.Trim();
         await grain.GetUnitAsync(unitNumber);
+
+        if (request.Month.HasValue != request.Year.HasValue)
+            throw new ArgumentException("Give both the month and the year of the payment, or neither.", nameof(request));
 
         var payment = new PaymentInfo
         {
@@ -520,13 +525,16 @@ public class BuildingsController : ControllerBase
 
     [HttpGet("{buildingId}/finance/payments")]
     [Authorize(Policy = AuthPolicies.BuildingAccess)]
-    public async Task<ActionResult<IEnumerable<PaymentInfo>>> GetUnitPayments(string buildingId, [FromQuery, Required] string unit)
+    public async Task<ActionResult<IEnumerable<PaymentInfo>>> GetUnitPayments(string buildingId,
+        [FromQuery, Required] string unit, [FromQuery, Range(1, 120)] int? months)
     {
         unit = unit.Trim();
         if (!IsManager() && !(await OwnUnitsAsync(buildingId)).Contains(unit))
             return Forbid();
 
-        return Ok(await _grainFactory.GetGrain<IBuildingGrain>(buildingId).GetUnitPaymentHistoryAsync(unit));
+        var history = await _grainFactory.GetGrain<IBuildingGrain>(buildingId)
+            .GetUnitPaymentHistoryAsync(unit, months ?? 12);
+        return Ok(history);
     }
 
     [HttpPost("{buildingId}/finance/expenses")]
@@ -557,7 +565,7 @@ public class BuildingsController : ControllerBase
         var effectiveFrom = now;
         if (request.EffectiveFrom is { } requested)
         {
-            effectiveFrom = DateTime.SpecifyKind(requested.Date, DateTimeKind.Utc);
+            effectiveFrom = DateTime.SpecifyKind(UtcDateTime.Normalize(requested).Date, DateTimeKind.Utc);
             if (effectiveFrom < now.Date)
                 throw new ArgumentException("A fee cannot be backdated; it can start today or later.");
             if (effectiveFrom == now.Date)

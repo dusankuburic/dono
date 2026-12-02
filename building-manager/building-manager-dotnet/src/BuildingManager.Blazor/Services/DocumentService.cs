@@ -19,7 +19,17 @@ public interface IDocumentService
     Task DeleteAsync(string buildingId, Guid documentId);
 }
 
-public record DownloadedDocument(string FileName, string ContentType, byte[] Content);
+public record DownloadedDocument(string FileName, string ContentType, byte[] Content)
+{
+    public static async Task<DownloadedDocument> FromAsync(HttpResponseMessage response, string fallbackName)
+    {
+        var disposition = response.Content.Headers.ContentDisposition;
+        var fileName = disposition?.FileNameStar?.Trim('"') ?? disposition?.FileName?.Trim('"') ?? fallbackName;
+        return new DownloadedDocument(fileName,
+            response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
+            await response.Content.ReadAsByteArrayAsync());
+    }
+}
 
 public class DocumentService : IDocumentService
 {
@@ -62,11 +72,7 @@ public class DocumentService : IDocumentService
     {
         var response = await _httpClient.GetAsync($"{Base(buildingId)}/{documentId}/content");
         await ApiErrors.EnsureSuccessAsync(response, "Could not download the document.");
-        var content = await response.Content.ReadAsByteArrayAsync();
-        return new DownloadedDocument(
-            response.Content.Headers.ContentDisposition?.FileNameStar?.Trim('"') ?? "document",
-            response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
-            content);
+        return await DownloadedDocument.FromAsync(response, "document");
     }
 
     public async Task DeleteAsync(string buildingId, Guid documentId)

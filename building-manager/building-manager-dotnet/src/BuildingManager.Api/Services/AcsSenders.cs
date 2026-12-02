@@ -21,7 +21,7 @@ public class AcsEmailSender : IEmailSender
             content: new EmailContent(subject) { PlainText = plainBody, Html = htmlBody },
             recipients: new EmailRecipients(new[] { new EmailAddress(toEmail) }));
 
-        await _client.SendAsync(Azure.WaitUntil.Completed, message);
+        await _client.SendAsync(Azure.WaitUntil.Started, message);
     }
 
     public Task SendPasswordResetEmailAsync(string email, string resetToken) =>

@@ -65,6 +65,9 @@ public class AssemblyGrain : Grain, IAssemblyGrain
                 "Owners must get at least 3 days' notice. Confirm short notice to schedule anyway.");
 
         var (buildingId, assemblyId) = Key;
+        if (!Enum.IsDefined(request.SessionType))
+            throw new ArgumentException("Unknown session type.", nameof(request));
+
         if (request.SessionType == SessionType.Repeated)
         {
             if (request.PreviousAssemblyId is not { } previousId)
@@ -84,8 +87,6 @@ public class AssemblyGrain : Grain, IAssemblyGrain
             throw new ArgumentException("Only a repeated session references a previous assembly.", nameof(request));
         }
 
-        await GrainFactory.GetGrain<IAssemblyRegistryGrain>(buildingId).RegisterAsync(assemblyId);
-
         S.Date = date;
         S.Location = request.Location.Trim();
         S.SessionType = request.SessionType;
@@ -96,6 +97,17 @@ public class AssemblyGrain : Grain, IAssemblyGrain
         S.Agenda = request.Agenda.Select((draft, index) => NewItem(draft, index + 1)).ToList();
         S.Status = AssemblyStatus.Scheduled;
         await _state.WriteStateAsync();
+
+        try
+        {
+            await GrainFactory.GetGrain<IAssemblyRegistryGrain>(buildingId).RegisterAsync(assemblyId);
+        }
+        catch
+        {
+            _state.State = new AssemblyState();
+            await _state.WriteStateAsync();
+            throw;
+        }
 
         return ToDetails();
     }
@@ -222,9 +234,9 @@ public class AssemblyGrain : Grain, IAssemblyGrain
         var unit = unitNumber?.Trim() ?? string.Empty;
         if (!S.Attendance.ContainsKey(unit))
             throw new KeyNotFoundException($"Unit '{unit}' has no recorded attendance.");
-        if (S.Agenda.Any(i => i.IsFinalized && i.Votes.ContainsKey(unit)))
+        if (S.Agenda.Any(i => i.RequiresVote && i.IsFinalized))
             throw new InvalidOperationException(
-                $"Unit '{unit}' voted on an item that is already decided, so its attendance must stay on record.");
+                "Voting on the agenda has started, so the attendance record can no longer be changed.");
 
         foreach (var item in S.Agenda)
             item.Votes.Remove(unit);
@@ -264,18 +276,18 @@ public class AssemblyGrain : Grain, IAssemblyGrain
         if (item.RequiresVote)
         {
             EnsureQuorum();
+            var present = Votes().Present;
             var (votesFor, votesAgainst, votesAbstain) = Tally(item);
             item.VotesFor = votesFor;
             item.VotesAgainst = votesAgainst;
             item.VotesAbstain = votesAbstain;
-            item.Result = AssemblyRules.IsPassed(item.VotingType, votesFor, votesAgainst, votesAbstain)
+            item.Result = AssemblyRules.IsPassed(item.VotingType, votesFor, present)
                 ? VoteResult.Passed
                 : VoteResult.Failed;
         }
         else
         {
-
-            item.Result = VoteResult.Passed;
+            item.Result = VoteResult.NotApplicable;
         }
 
         item.IsFinalized = true;
@@ -310,9 +322,14 @@ public class AssemblyGrain : Grain, IAssemblyGrain
 
             foreach (var item in S.Agenda.Where(i => !i.IsFinalized))
             {
-                item.Result = VoteResult.Passed;
+                item.Result = VoteResult.NotApplicable;
                 item.IsFinalized = true;
             }
+        }
+        else if (S.Agenda.Any(i => i.RequiresVote && i.IsFinalized))
+        {
+            throw new InvalidOperationException(
+                "A decision was already recorded, so the meeting cannot be closed as not reaching quorum.");
         }
 
         S.FinalQuorumAchieved = quorum;
@@ -412,7 +429,9 @@ public class AssemblyGrain : Grain, IAssemblyGrain
             Description = item.Description,
             VotingType = item.VotingType,
             RequiresVote = item.RequiresVote,
-            Result = item.Result,
+            Result = item.RequiresVote
+                ? item.Result
+                : item.IsFinalized ? VoteResult.NotApplicable : VoteResult.Pending,
             IsFinalized = item.IsFinalized,
             VotesFor = votesFor,
             VotesAgainst = votesAgainst,

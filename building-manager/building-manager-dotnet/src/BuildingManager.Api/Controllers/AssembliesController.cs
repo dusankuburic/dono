@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using BuildingManager.Api.Authorization;
 using BuildingManager.Api.Reports;
 using BuildingManager.Api.Services;
@@ -181,7 +182,7 @@ public class AssembliesController : ControllerBase
 
         var session = details.SessionType == SessionType.Repeated ? "Repeated assembly" : "Owners' assembly";
         await _notifications.NotifyBuildingMembersAsync(buildingId, NotificationType.Assembly,
-            $"{session} on {details.Date.ToLocalTime():ddd, d MMM yyyy, HH:mm}",
+            $"{session} on {details.Date.ToString("ddd, dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)} (UTC)",
             details.Location, "/assemblies", User.FindFirst("email")?.Value);
 
         return details;

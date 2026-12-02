@@ -184,7 +184,7 @@ public class BuildingSetupClusterTests : IClassFixture<ClusterFixture>
         var grain = await NewBuilding("3");
         var request = new CreateWorkOrderRequest
         {
-            Title = "Leak", Description = "Ceiling", Category = WorkOrderCategory.Plumbing,
+            Title = "Leak", Description = "Water stain on the ceiling", Category = WorkOrderCategory.Plumbing,
             Priority = Priority.Normal, UnitNumber = "3", ReportedByName = "Ana"
         };
 
@@ -218,7 +218,8 @@ public class BuildingSetupClusterTests : IClassFixture<ClusterFixture>
 
         var emergency = await grain.CreateWorkOrderAsync(new CreateWorkOrderRequest
         {
-            Title = "Flooding", Category = WorkOrderCategory.Plumbing, Priority = Priority.Emergency
+            Title = "Flooding", Description = "Basement is flooding fast",
+            Category = WorkOrderCategory.Plumbing, Priority = Priority.Emergency
         });
         emergency.IsEmergency.Should().BeTrue();
         emergency.EmergencyDeadline.Should().BeCloseTo(DateTime.UtcNow.AddHours(48), TimeSpan.FromMinutes(1));

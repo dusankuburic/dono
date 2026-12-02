@@ -164,7 +164,7 @@ public class BuildingGrainClusterTests : IClassFixture<ClusterFixture>
         var created = await grain.CreateWorkOrderAsync(new CreateWorkOrderRequest
         {
             Title = "Leak",
-            Description = "Bathroom",
+            Description = "Water dripping under the sink",
             Category = WorkOrderCategory.Plumbing,
             Priority = Priority.High,
             ReportedByResidentId = Guid.NewGuid()
@@ -175,6 +175,191 @@ public class BuildingGrainClusterTests : IClassFixture<ClusterFixture>
 
         var act = () => grain.UpdateWorkOrderStatusAsync(created.Id, WorkOrderStatus.InProgress, "reopen");
         await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task WorkOrder_Description_Must_Have_At_Least_Ten_Characters()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+
+        var blank = () => grain.CreateWorkOrderAsync(new CreateWorkOrderRequest
+        {
+            Title = "Leak",
+            Category = WorkOrderCategory.Plumbing,
+            Priority = Priority.High
+        });
+        var tooShort = () => grain.CreateWorkOrderAsync(new CreateWorkOrderRequest
+        {
+            Title = "Leak",
+            Description = "Bathroom",
+            Category = WorkOrderCategory.Plumbing,
+            Priority = Priority.High
+        });
+
+        await blank.Should().ThrowAsync<ArgumentException>().WithMessage("*10 characters*");
+        await tooShort.Should().ThrowAsync<ArgumentException>().WithMessage("*10 characters*");
+
+        var created = await grain.CreateWorkOrderAsync(new CreateWorkOrderRequest
+        {
+            Title = "Leak",
+            Description = "  Water in the bathroom ",
+            Category = WorkOrderCategory.Plumbing,
+            Priority = Priority.High
+        });
+        created.Description.Should().Be("Water in the bathroom");
+    }
+
+    [Fact]
+    public async Task Unit_Ownership_Shares_Cannot_Add_Up_To_More_Than_100_Percent()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+        await grain.AddOrUpdateUnitAsync(UnitInfo("1", 50m, 60m));
+        await grain.AddOrUpdateUnitAsync(UnitInfo("2", 50m, 39.99m));
+
+        var newUnitOver = () => grain.AddOrUpdateUnitAsync(UnitInfo("3", 50m, 0.02m));
+        var existingUnitOver = () => grain.AddOrUpdateUnitAsync(UnitInfo("2", 50m, 40.01m));
+
+        await newUnitOver.Should().ThrowAsync<ArgumentException>().WithMessage("*100.01%*");
+        await existingUnitOver.Should().ThrowAsync<ArgumentException>().WithMessage("*100.01%*");
+        (await grain.GetAllUnitsAsync()).Should().HaveCount(2, "a rejected change is not stored");
+        (await grain.GetAllUnitsAsync()).Single(u => u.Number == "2").OwnershipShare.Should().Be(39.99m);
+
+        await grain.AddOrUpdateUnitAsync(UnitInfo("3", 50m, 0.01m));
+        (await grain.GetAllUnitsAsync()).Sum(u => u.OwnershipShare).Should().Be(100m);
+    }
+
+    [Fact]
+    public async Task Owner_Shares_Within_A_Unit_Cannot_Exceed_100_Percent()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+        await grain.AddOrUpdateUnitAsync(UnitInfo("1", 50m, 60m));
+        var first = new ResidentInfo
+        {
+            Id = Guid.NewGuid(), FirstName = "Ana", LastName = "Anic", Role = ResidentRole.Owner,
+            UnitNumber = "1", OwnershipShare = 70m
+        };
+        await grain.AddResidentAsync(first);
+
+        var coOwnerOver = new ResidentInfo
+        {
+            Id = Guid.NewGuid(), FirstName = "Marko", LastName = "Markovic", Role = ResidentRole.CoOwner,
+            UnitNumber = "1", OwnershipShare = 30.01m
+        };
+        var addCoOwner = () => grain.AddResidentAsync(coOwnerOver);
+
+        await addCoOwner.Should().ThrowAsync<ArgumentException>().WithMessage("*unit 1*");
+
+        await grain.AddResidentAsync(coOwnerOver with { OwnershipShare = 30m });
+        var raiseFirst = () => grain.UpdateResidentAsync(first with { OwnershipShare = 70.01m });
+        await raiseFirst.Should().ThrowAsync<ArgumentException>().WithMessage("*unit 1*");
+
+        await grain.AddResidentAsync(new ResidentInfo
+        {
+            Id = Guid.NewGuid(), FirstName = "Pero", LastName = "Peric", Role = ResidentRole.Tenant,
+            UnitNumber = "1", OwnershipShare = 50m
+        });
+
+        var residents = await grain.GetResidentsAsync();
+        residents.Should().HaveCount(3);
+        residents.Single(r => r.Role == ResidentRole.Tenant).OwnershipShare.Should().BeNull("only owners hold a share");
+    }
+
+    [Fact]
+    public async Task Uninitialized_Buildings_Reject_Everything_But_Creation()
+    {
+        var grain = GetBuildingGrain();
+
+        var addUnit = () => grain.AddOrUpdateUnitAsync(UnitInfo("1", 50m, 100m));
+        var addKey = () => grain.AddKeyAsync(new KeyInfo { Type = KeyType.Unit, Identifier = "K", Status = KeyStatus.Available });
+        var addDeadline = () => grain.AddDeadlineAsync(new DeadlineInfo { Title = "T", DueAtUtc = DateTime.UtcNow.AddDays(1) });
+        var units = () => grain.GetAllUnitsAsync();
+
+        await addUnit.Should().ThrowAsync<KeyNotFoundException>();
+        await addKey.Should().ThrowAsync<KeyNotFoundException>();
+        await addDeadline.Should().ThrowAsync<KeyNotFoundException>();
+        await units.Should().ThrowAsync<KeyNotFoundException>();
+    }
+
+    [Fact]
+    public async Task Unit_Numbers_Are_Unique_Ignoring_Case()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+        await grain.AddOrUpdateUnitAsync(UnitInfo("1A", 50m, 100m));
+
+        var sameNumberOtherCase = () => grain.AddOrUpdateUnitAsync(UnitInfo("1a", 50m, 0m));
+
+        await sameNumberOtherCase.Should().ThrowAsync<InvalidOperationException>().WithMessage("*case-insensitively*");
+        (await grain.GetAllUnitsAsync()).Should().ContainSingle(u => u.Number == "1A");
+    }
+
+    [Fact]
+    public async Task Immediate_Announcements_Are_Marked_Sent_So_The_Scheduler_Does_Not_Repeat_Them()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+        var now = DateTime.UtcNow;
+
+        var immediate = await grain.CreateAnnouncementAsync(new AnnouncementInfo
+        {
+            Id = Guid.NewGuid(), Title = "Now", Content = "Sent right away", Type = AnnouncementType.General
+        });
+        var justDue = await grain.CreateAnnouncementAsync(new AnnouncementInfo
+        {
+            Id = Guid.NewGuid(), Title = "Just due", Content = "Scheduled half a minute ago",
+            Type = AnnouncementType.General, ScheduledFor = now.AddSeconds(-30)
+        });
+        var scheduled = await grain.CreateAnnouncementAsync(new AnnouncementInfo
+        {
+            Id = Guid.NewGuid(), Title = "Later", Content = "Scheduled for tomorrow",
+            Type = AnnouncementType.General, ScheduledFor = now.AddDays(1)
+        });
+
+        immediate.SentAt.Should().NotBeNull();
+        justDue.SentAt.Should().NotBeNull();
+        scheduled.SentAt.Should().BeNull();
+
+        (await grain.PublishDueAnnouncementsAsync()).Should().BeEmpty("nothing is waiting to be published");
+    }
+
+    [Fact]
+    public async Task FinancialSummary_Covers_Twelve_Months_And_Measures_Collection_Against_Dues()
+    {
+        var grain = GetBuildingGrain();
+        await grain.InitializeAsync(BuildingInfo());
+        var now = DateTime.UtcNow;
+
+        await grain.AddOrUpdateUnitAsync(UnitInfo("1", 100m, 60m));
+        await grain.AddOrUpdateUnitAsync(UnitInfo("2", 50m, 40m));
+        await grain.SetFeeStructureAsync(new FeeStructureInfo
+        {
+            Name = "Standard", AmountPerM2 = 10m, FixedAmount = 200m, EffectiveFrom = now
+        });
+        await grain.RecordPaymentAsync(new PaymentInfo
+        {
+            Id = Guid.NewGuid(), UnitNumber = "1", Amount = 1200m, PaymentDate = now
+        });
+        await grain.RecordExpenseAsync(new ExpenseInfo
+        {
+            Id = Guid.NewGuid(), Amount = 500m, ExpenseDate = now.AddMonths(-13),
+            Category = ExpenseCategory.Cleaning, Description = "Old cleaning bill"
+        });
+
+        var summary = await grain.GetFinancialSummaryAsync();
+
+        summary.TotalIncome.Should().Be(1200m);
+        summary.TotalExpenses.Should().Be(0m, "a bill from 13 months ago is outside the last 12 months");
+        summary.CollectionRate.Should().BeApproximately(1200m / 1900m * 100, 0.01m);
+
+        var firstOfMonth = new DateTime(now.Year, now.Month, 1);
+        var twoMonths = await grain.GetFinancialSummaryAsync(firstOfMonth.AddMonths(-1), firstOfMonth);
+        twoMonths.TotalIncome.Should().Be(1200m);
+
+        var inverted = () => grain.GetFinancialSummaryAsync(now, now.AddMonths(-1));
+        await inverted.Should().ThrowAsync<ArgumentException>();
     }
 
     [Fact]

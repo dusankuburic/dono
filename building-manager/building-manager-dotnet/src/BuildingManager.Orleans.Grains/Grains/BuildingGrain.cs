@@ -1,4 +1,5 @@
 using BuildingManager.Core.Enums;
+using BuildingManager.Core.Time;
 using BuildingManager.Orleans.Grains.State;
 using BuildingManager.Orleans.Interfaces;
 using Microsoft.Extensions.Logging;
@@ -193,6 +194,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<UnitInfo> GetUnitAsync(string number)
     {
+        EnsureInitialized();
         if (_state.State.Units.TryGetValue(number, out var unit))
         {
             return Task.FromResult(MapUnit(unit));
@@ -202,6 +204,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<IEnumerable<UnitInfo>> GetAllUnitsAsync()
     {
+        EnsureInitialized();
         var units = _state.State.Units.Values
             .OrderBy(u => u.Number.Length).ThenBy(u => u.Number)
             .Select(MapUnit)
@@ -223,6 +226,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task AddOrUpdateUnitAsync(UnitInfo unit)
     {
+        EnsureInitialized();
         var number = unit.Number?.Trim();
         if (string.IsNullOrEmpty(number))
             throw new ArgumentException("A unit needs a number.", nameof(unit));
@@ -236,6 +240,21 @@ public class BuildingGrain : Grain, IBuildingGrain
             throw new ArgumentException("Unknown unit status.", nameof(unit));
 
         _state.State.Units.TryGetValue(number, out var existing);
+        if (existing is null &&
+            _state.State.Units.Values.Any(u => string.Equals(u.Number, number, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException(
+                $"Unit '{number}' already exists; unit numbers are matched case-insensitively.");
+        }
+
+        var otherShares = _state.State.Units.Values
+            .Where(u => u.Number != number)
+            .Sum(u => u.OwnershipShare);
+        if (otherShares + unit.OwnershipShare > 100m)
+            throw new ArgumentException(
+                $"The units' ownership shares would add up to {otherShares + unit.OwnershipShare:0.####}%; they cannot exceed 100%.",
+                nameof(unit));
+
         _state.State.Units[number] = new UnitState
         {
             Id = existing?.Id ?? (unit.Id == Guid.Empty ? Guid.NewGuid() : unit.Id),
@@ -253,6 +272,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task RemoveUnitAsync(string number)
     {
+        EnsureInitialized();
         if (!_state.State.Units.ContainsKey(number))
             throw new KeyNotFoundException($"Unit {number} not found");
 
@@ -268,6 +288,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<IEnumerable<ResidentInfo>> GetResidentsAsync()
     {
+        EnsureInitialized();
         var residents = _state.State.Residents.Values
             .Where(r => r.IsActive)
             .Select(r => new ResidentInfo
@@ -286,6 +307,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task AddResidentAsync(ResidentInfo resident)
     {
+        EnsureInitialized();
         var id = resident.Id == Guid.Empty ? Guid.NewGuid() : resident.Id;
         if (_state.State.Residents.TryGetValue(id, out var existing) && existing.IsActive)
             throw new InvalidOperationException($"Resident {id} already exists.");
@@ -299,6 +321,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task UpdateResidentAsync(ResidentInfo resident)
     {
+        EnsureInitialized();
         if (!_state.State.Residents.TryGetValue(resident.Id, out var state) || !state.IsActive)
             throw new KeyNotFoundException($"Resident {resident.Id} not found");
 
@@ -320,17 +343,31 @@ public class BuildingGrain : Grain, IBuildingGrain
         if (unitNumber is not null && !_state.State.Units.ContainsKey(unitNumber))
             throw new ArgumentException($"Unit {unitNumber} does not exist in this building.", nameof(resident));
 
+        var share = resident.Role is ResidentRole.Owner or ResidentRole.CoOwner ? resident.OwnershipShare : null;
+        if (share is { } owned && unitNumber is not null)
+        {
+            var coOwners = _state.State.Residents.Values
+                .Where(r => r.IsActive && r.Id != state.Id && r.UnitNumber == unitNumber &&
+                            r.Role is ResidentRole.Owner or ResidentRole.CoOwner)
+                .Sum(r => r.OwnershipShare ?? 0m);
+            if (coOwners + owned > 100m)
+                throw new ArgumentException(
+                    $"The owners of unit {unitNumber} would hold {coOwners + owned:0.####}% of it; the shares within a unit cannot exceed 100%.",
+                    nameof(resident));
+        }
+
         state.FirstName = resident.FirstName.Trim();
         state.LastName = resident.LastName.Trim();
         state.Phone = string.IsNullOrWhiteSpace(resident.Phone) ? null : resident.Phone.Trim();
         state.Email = string.IsNullOrWhiteSpace(resident.Email) ? null : resident.Email.Trim();
         state.Role = resident.Role;
         state.UnitNumber = unitNumber;
-        state.OwnershipShare = resident.OwnershipShare;
+        state.OwnershipShare = share;
     }
 
     public async Task RemoveResidentAsync(Guid residentId)
     {
+        EnsureInitialized();
         if (!_state.State.Residents.TryGetValue(residentId, out var resident))
             throw new KeyNotFoundException($"Resident {residentId} not found");
 
@@ -344,12 +381,14 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<IEnumerable<KeyInfo>> GetAllKeysAsync()
     {
+        EnsureInitialized();
         var keys = _state.State.Keys.Values.Select(MapKeyToInfo).ToArray();
         return Task.FromResult<IEnumerable<KeyInfo>>(keys);
     }
 
     public async Task<KeyInfo> CheckoutKeyAsync(Guid keyId, KeyCheckoutRequest request)
     {
+        EnsureInitialized();
         if (!_state.State.Keys.TryGetValue(keyId, out var key))
             throw new KeyNotFoundException($"Key {keyId} not found");
 
@@ -362,7 +401,8 @@ public class BuildingGrain : Grain, IBuildingGrain
         if (!Enum.IsDefined(request.RecipientType))
             throw new ArgumentException("Unknown recipient type.", nameof(request));
 
-        if (request.ExpectedReturn <= DateTime.UtcNow)
+        var expectedReturn = UtcDateTime.Normalize(request.ExpectedReturn);
+        if (expectedReturn <= DateTime.UtcNow)
             throw new ArgumentException("Expected return date must be in the future", nameof(request));
 
         key.Status = KeyStatus.CheckedOut;
@@ -376,7 +416,7 @@ public class BuildingGrain : Grain, IBuildingGrain
             RecipientType = request.RecipientType,
             Purpose = request.Purpose?.Trim() ?? string.Empty,
             CheckedOutAt = DateTime.UtcNow,
-            ExpectedReturn = request.ExpectedReturn
+            ExpectedReturn = expectedReturn
         };
 
         _state.State.UpdatedAt = DateTime.UtcNow;
@@ -387,6 +427,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task<KeyInfo> CheckinKeyAsync(Guid keyId, string? condition, string? notes)
     {
+        EnsureInitialized();
         if (!_state.State.Keys.TryGetValue(keyId, out var key))
             throw new KeyNotFoundException($"Key {keyId} not found");
 
@@ -421,6 +462,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task<KeyInfo> SetKeyStatusAsync(Guid keyId, KeyStatus status, string? note)
     {
+        EnsureInitialized();
         if (!_state.State.Keys.TryGetValue(keyId, out var key))
             throw new KeyNotFoundException($"Key {keyId} not found");
 
@@ -441,6 +483,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<List<KeyCheckoutRecord>> GetKeyHistoryAsync(Guid keyId)
     {
+        EnsureInitialized();
         if (!_state.State.Keys.TryGetValue(keyId, out var key))
             throw new KeyNotFoundException($"Key {keyId} not found");
 
@@ -465,6 +508,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<IEnumerable<KeyInfo>> GetOverdueKeysAsync()
     {
+        EnsureInitialized();
         var now = DateTime.UtcNow;
         var overdue = _state.State.Keys.Values
             .Where(k => k.Status == KeyStatus.CheckedOut &&
@@ -477,6 +521,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task AddKeyAsync(KeyInfo key)
     {
+        EnsureInitialized();
         if (!Enum.IsDefined(key.Type))
             throw new ArgumentException("Unknown key type.", nameof(key));
 
@@ -508,6 +553,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<IEnumerable<WorkOrderInfo>> GetWorkOrdersAsync(WorkOrderStatus? status = null)
     {
+        EnsureInitialized();
         var workOrders = _state.State.WorkOrders.Values
             .Where(w => status == null || w.Status == status)
             .OrderByDescending(w => w.CreatedAt)
@@ -518,8 +564,13 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task<WorkOrderInfo> CreateWorkOrderAsync(CreateWorkOrderRequest request)
     {
+        EnsureInitialized();
         if (string.IsNullOrWhiteSpace(request.Title))
             throw new ArgumentException("Describe the problem in a short title.", nameof(request));
+        if (string.IsNullOrWhiteSpace(request.Description) ||
+            request.Description.Trim().Length < CreateWorkOrderRequest.MinimumDescriptionLength)
+            throw new ArgumentException(
+                $"Describe the problem in at least {CreateWorkOrderRequest.MinimumDescriptionLength} characters.", nameof(request));
         if (!Enum.IsDefined(request.Category))
             throw new ArgumentException("Unknown category.", nameof(request));
         if (!Enum.IsDefined(request.Priority))
@@ -565,6 +616,7 @@ public class BuildingGrain : Grain, IBuildingGrain
     public async Task<WorkOrderInfo> UpdateWorkOrderStatusAsync(
         Guid workOrderId, WorkOrderStatus status, string? notes, string? authorName = null)
     {
+        EnsureInitialized();
         if (!_state.State.WorkOrders.TryGetValue(workOrderId, out var workOrder))
             throw new KeyNotFoundException($"Work order {workOrderId} not found");
 
@@ -599,8 +651,9 @@ public class BuildingGrain : Grain, IBuildingGrain
         return MapWorkOrderToInfo(workOrder);
     }
 
-    public async Task CreateAnnouncementAsync(AnnouncementInfo announcement)
+    public async Task<AnnouncementInfo> CreateAnnouncementAsync(AnnouncementInfo announcement)
     {
+        EnsureInitialized();
         if (string.IsNullOrWhiteSpace(announcement.Title))
             throw new ArgumentException("An announcement needs a title.", nameof(announcement));
         if (string.IsNullOrWhiteSpace(announcement.Content))
@@ -610,10 +663,16 @@ public class BuildingGrain : Grain, IBuildingGrain
 
         var now = DateTime.UtcNow;
 
-        if (announcement.ScheduledFor is { } scheduledFor && scheduledFor < now.AddMinutes(-1))
+        var scheduledFor = announcement.ScheduledFor is { } requestedStart
+            ? UtcDateTime.Normalize(requestedStart)
+            : (DateTime?)null;
+        if (scheduledFor is { } start && start < now.AddMinutes(-1))
             throw new ArgumentException("The scheduled time is in the past.", nameof(announcement));
-        var publishedAt = announcement.ScheduledFor is { } at && at > now ? at : now;
-        if (announcement.ExpiresAt is { } expiresAt && expiresAt <= publishedAt)
+        var publishedAt = scheduledFor is { } at && at > now ? at : now;
+        var expiresAt = announcement.ExpiresAt is { } requestedExpiry
+            ? UtcDateTime.Normalize(requestedExpiry)
+            : (DateTime?)null;
+        if (expiresAt is { } expiry && expiry <= publishedAt)
             throw new ArgumentException("The announcement must expire after it is published.", nameof(announcement));
 
         var staleKeys = _state.State.Announcements
@@ -632,20 +691,23 @@ public class BuildingGrain : Grain, IBuildingGrain
             Content = announcement.Content.Trim(),
             Type = announcement.Type,
             CreatedAt = announcement.CreatedAt == default ? now : announcement.CreatedAt,
-            ScheduledFor = announcement.ScheduledFor,
+            ScheduledFor = scheduledFor,
+            SentAt = scheduledFor is null || scheduledFor <= now ? now : null,
             CreatedBy = announcement.CreatedBy,
             CreatedByName = announcement.CreatedByName,
             IsPinned = announcement.IsPinned,
-            ExpiresAt = announcement.ExpiresAt
+            ExpiresAt = expiresAt
         };
 
         _state.State.Announcements[state.Id] = state;
         _state.State.UpdatedAt = now;
         await _state.WriteStateAsync();
+        return MapAnnouncement(state);
     }
 
     public Task<IEnumerable<AnnouncementInfo>> GetAnnouncementsAsync(int limit = 20)
     {
+        EnsureInitialized();
         var now = DateTime.UtcNow;
         var announcements = _state.State.Announcements.Values
             .Where(a => (a.ExpiresAt == null || a.ExpiresAt > now) &&
@@ -660,6 +722,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<IEnumerable<AnnouncementInfo>> GetAnnouncementHistoryAsync()
     {
+        EnsureInitialized();
         var announcements = _state.State.Announcements.Values
             .OrderByDescending(a => a.ScheduledFor ?? a.CreatedAt)
             .Select(MapAnnouncement)
@@ -669,6 +732,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task SetAnnouncementPinnedAsync(Guid announcementId, bool pinned)
     {
+        EnsureInitialized();
         var announcement = FindAnnouncement(announcementId);
         if (announcement.IsPinned == pinned)
             return;
@@ -680,6 +744,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task ArchiveAnnouncementAsync(Guid announcementId)
     {
+        EnsureInitialized();
         var announcement = FindAnnouncement(announcementId);
         var now = DateTime.UtcNow;
         if (announcement.ExpiresAt is { } expiresAt && expiresAt <= now)
@@ -693,6 +758,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task<List<AnnouncementInfo>> PublishDueAnnouncementsAsync()
     {
+        EnsureInitialized();
         var now = DateTime.UtcNow;
         var due = _state.State.Announcements.Values
             .Where(a => a.ScheduledFor is { } scheduledFor && scheduledFor <= now && a.SentAt is null)
@@ -719,6 +785,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<IEnumerable<DocumentInfo>> GetDocumentsAsync()
     {
+        EnsureInitialized();
         var documents = _state.State.Documents.Values
             .OrderByDescending(d => d.UploadedAt)
             .Select(MapDocument)
@@ -726,17 +793,23 @@ public class BuildingGrain : Grain, IBuildingGrain
         return Task.FromResult<IEnumerable<DocumentInfo>>(documents);
     }
 
-    public Task<DocumentInfo> GetDocumentAsync(Guid documentId) =>
-        Task.FromResult(MapDocument(FindDocument(documentId)));
+    public Task<DocumentInfo> GetDocumentAsync(Guid documentId)
+    {
+        EnsureInitialized();
+        return Task.FromResult(MapDocument(FindDocument(documentId)));
+    }
 
     public async Task AddDocumentAsync(DocumentInfo document)
     {
+        EnsureInitialized();
         if (string.IsNullOrWhiteSpace(document.FileName))
             throw new ArgumentException("The document needs a file name.", nameof(document));
         if (document.FileName.Trim().Length > 200)
             throw new ArgumentException("The file name is too long (200 characters at most).", nameof(document));
         if (string.IsNullOrWhiteSpace(document.ContentType))
             throw new ArgumentException("The document needs a content type.", nameof(document));
+        if (document.Description?.Length > 500)
+            throw new ArgumentException("The description is too long (500 characters at most).", nameof(document));
         if (!Enum.IsDefined(document.Folder) || !Enum.IsDefined(document.AccessLevel))
             throw new ArgumentException("Unknown document folder or access level.", nameof(document));
         if (document.SizeBytes <= 0)
@@ -768,6 +841,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task<DocumentInfo> RemoveDocumentAsync(Guid documentId)
     {
+        EnsureInitialized();
         var document = FindDocument(documentId);
         _state.State.Documents.Remove(documentId);
         _state.State.UpdatedAt = DateTime.UtcNow;
@@ -782,6 +856,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<List<DeadlineInfo>> GetDeadlinesAsync()
     {
+        EnsureInitialized();
         var now = DateTime.UtcNow;
         var deadlines = _state.State.Deadlines.Values
             .OrderBy(d => d.CompletedAt is null ? 0 : 1)
@@ -794,6 +869,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task AddDeadlineAsync(DeadlineInfo deadline)
     {
+        EnsureInitialized();
         if (string.IsNullOrWhiteSpace(deadline.Title))
             throw new ArgumentException("The deadline needs a title.", nameof(deadline));
         if (deadline.DueAtUtc < new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc))
@@ -806,7 +882,7 @@ public class BuildingGrain : Grain, IBuildingGrain
             Title = deadline.Title.Trim(),
             Description = string.IsNullOrWhiteSpace(deadline.Description) ? null : deadline.Description.Trim(),
             LegalBasis = string.IsNullOrWhiteSpace(deadline.LegalBasis) ? null : deadline.LegalBasis.Trim(),
-            DueAt = deadline.DueAtUtc,
+            DueAt = UtcDateTime.Normalize(deadline.DueAtUtc),
             IsCustom = deadline.IsCustom,
             CreatedBy = deadline.CreatedBy,
             CreatedByName = deadline.CreatedByName,
@@ -818,6 +894,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task CompleteDeadlineAsync(Guid deadlineId, DateTime completedAtUtc)
     {
+        EnsureInitialized();
         var deadline = FindDeadline(deadlineId);
         if (deadline.CompletedAt is not null)
             return;
@@ -829,6 +906,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task<DeadlineInfo> RemoveDeadlineAsync(Guid deadlineId)
     {
+        EnsureInitialized();
         var deadline = FindDeadline(deadlineId);
         _state.State.Deadlines.Remove(deadlineId);
         _state.State.UpdatedAt = DateTime.UtcNow;
@@ -886,26 +964,38 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<FinancialSummary> GetFinancialSummaryAsync(DateTime? from = null, DateTime? to = null)
     {
+        EnsureInitialized();
         return SummarizeFinanceAsync(from, to);
     }
 
     private async Task<FinancialSummary> SummarizeFinanceAsync(DateTime? from, DateTime? to)
     {
         var now = DateTime.UtcNow;
-        var startDate = from ?? now.AddMonths(-12);
-        var endDate = to ?? now;
+        var currentMonth = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var startDate = from is { } requestedStart ? UtcDateTime.Normalize(requestedStart) : currentMonth.AddMonths(-11);
+        var endDate = to is { } requestedEnd ? UtcDateTime.Normalize(requestedEnd) : now;
 
-        decimal totalIncome = 0, totalExpenses = 0;
-        var payingUnits = new HashSet<string>();
+        var months = EnumerateMonths(startDate, endDate).ToList();
+        if (months.Count == 0 || months.Count > MaxSummaryMonths)
+            throw new ArgumentException($"Choose a period of at least one and at most {MaxSummaryMonths} months.", nameof(from));
+
+        decimal totalIncome = 0, totalExpenses = 0, expectedDues = 0, collectedDues = 0;
         MonthlyTotals? currentMonthTotals = null;
-        var currentMonth = new DateTime(now.Year, now.Month, 1);
 
-        foreach (var month in EnumerateMonths(startDate, endDate))
+        foreach (var month in months)
         {
             var totals = await GetFinanceGrain(month).GetMonthlyTotalsAsync();
             totalIncome += totals.TotalIncome;
             totalExpenses += totals.TotalExpenses;
-            payingUnits.UnionWith(totals.PayingUnits);
+
+            var fee = FeeInForce(month);
+            foreach (var unit in _state.State.Units.Values)
+            {
+                var expected = ExpectedFee(unit, fee);
+                expectedDues += expected;
+                totals.PaidAmountsByUnit.TryGetValue(unit.Number, out var paid);
+                collectedDues += Math.Min(expected, paid);
+            }
 
             if (month == currentMonth)
             {
@@ -915,14 +1005,12 @@ public class BuildingGrain : Grain, IBuildingGrain
 
         currentMonthTotals ??= await GetFinanceGrain(currentMonth).GetMonthlyTotalsAsync();
 
-        var totalUnits = _state.State.Units.Count;
-
         return new FinancialSummary
         {
             TotalIncome = totalIncome,
             TotalExpenses = totalExpenses,
             Balance = totalIncome - totalExpenses,
-            CollectionRate = totalUnits > 0 ? (decimal)payingUnits.Count / totalUnits * 100 : 0,
+            CollectionRate = expectedDues > 0 ? Math.Clamp(collectedDues / expectedDues * 100, 0, 100) : 0,
             OutstandingReceivables = CalculateOutstandingReceivables(currentMonthTotals)
         };
     }
@@ -963,6 +1051,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task<MonthPaymentStatus> GetPaymentStatusAsync(int year, int month)
     {
+        EnsureInitialized();
         var period = MonthStart(year, month);
         var previous = period.AddMonths(-1);
         var paidThisMonth = (await GetFinanceGrain(period).GetMonthlyTotalsAsync()).PaidAmountsByUnit;
@@ -997,11 +1086,15 @@ public class BuildingGrain : Grain, IBuildingGrain
         return new MonthPaymentStatus { Year = year, Month = month, FeeName = fee?.Name, Units = units };
     }
 
-    public Task<MonthLedger> GetFinanceLedgerAsync(int year, int month) =>
-        GetFinanceGrain(MonthStart(year, month)).GetLedgerAsync();
+    public Task<MonthLedger> GetFinanceLedgerAsync(int year, int month)
+    {
+        EnsureInitialized();
+        return GetFinanceGrain(MonthStart(year, month)).GetLedgerAsync();
+    }
 
     public async Task<List<PaymentInfo>> GetUnitPaymentHistoryAsync(string unitNumber, int months = 12)
     {
+        EnsureInitialized();
         months = Math.Clamp(months, 1, 60);
         var now = DateTime.UtcNow;
         var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -1018,6 +1111,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task RecordPaymentAsync(PaymentInfo payment)
     {
+        EnsureInitialized();
 
         await GetFinanceGrain(payment.PaymentDate).RecordPaymentAsync(payment);
 
@@ -1030,11 +1124,14 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task RecordExpenseAsync(ExpenseInfo expense)
     {
+        EnsureInitialized();
         return GetFinanceGrain(expense.ExpenseDate).RecordExpenseAsync(expense);
     }
 
     private IFinanceGrain GetFinanceGrain(DateTime date) =>
         GrainFactory.GetGrain<IFinanceGrain>($"{this.GetPrimaryKeyString()}|{date:yyyy-MM}");
+
+    private const int MaxSummaryMonths = 120;
 
     private static IEnumerable<DateTime> EnumerateMonths(DateTime start, DateTime end)
     {
@@ -1050,6 +1147,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public async Task SetFeeStructureAsync(FeeStructureInfo fee)
     {
+        EnsureInitialized();
         if (string.IsNullOrWhiteSpace(fee.Name))
             throw new ArgumentException("Fee name is required", nameof(fee));
 
@@ -1090,6 +1188,7 @@ public class BuildingGrain : Grain, IBuildingGrain
 
     public Task<List<FeeStructureInfo>> GetFeeStructuresAsync()
     {
+        EnsureInitialized();
         var fees = _state.State.FeeStructures
             .OrderByDescending(f => f.EffectiveFrom)
             .Select(f => new FeeStructureInfo

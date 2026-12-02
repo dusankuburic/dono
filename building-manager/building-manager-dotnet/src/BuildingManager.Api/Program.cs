@@ -126,6 +126,7 @@ builder.Services
                 var sessionId = context.Principal?.FindFirst("jti")?.Value;
                 if (string.IsNullOrEmpty(sessionId))
                 {
+                    context.Fail("The token carries no session.");
                     return;
                 }
 
@@ -134,6 +135,7 @@ builder.Services
                     var grainFactory = context.HttpContext.RequestServices.GetService<IGrainFactory>();
                     if (grainFactory is null)
                     {
+                        context.Fail("Sessions cannot be validated right now.");
                         return;
                     }
 
@@ -147,7 +149,8 @@ builder.Services
                 {
                     var logger = context.HttpContext.RequestServices
                         .GetService<ILoggerFactory>()?.CreateLogger("JwtSessionValidation");
-                    logger?.LogWarning(ex, "Could not validate session {SessionId}", sessionId);
+                    logger?.LogError(ex, "Could not validate session {SessionId}; the request is rejected", sessionId);
+                    context.Fail("Sessions cannot be validated right now.");
                 }
             }
         };
@@ -176,7 +179,7 @@ builder.Services.AddCors(options =>
             policy.SetIsOriginAllowed(_ => !builder.Environment.IsProduction());
         }
 
-        policy.AllowAnyHeader().AllowAnyMethod();
+        policy.AllowAnyHeader().AllowAnyMethod().WithExposedHeaders("Content-Disposition");
     });
 });
 
@@ -218,11 +221,15 @@ builder.Services.AddSingleton<AssemblyReportGenerator>();
 builder.Services.AddSingleton<FinanceReportGenerator>();
 builder.Services.AddHostedService<AdminSeeder>();
 
+var blobConnectionString = builder.Configuration["Storage:BlobConnectionString"];
+if (string.IsNullOrWhiteSpace(blobConnectionString))
+    throw new InvalidOperationException(
+        "Storage:BlobConnectionString is not configured. Point it at a blob container for building documents " +
+        "(use Azurite's UseDevelopmentStorage=true locally, see README).");
+
 builder.Services.AddSingleton<IBuildingDocumentStorage>(_ =>
 {
-    var connectionString = builder.Configuration["Storage:BlobConnectionString"];
-    if (string.IsNullOrWhiteSpace(connectionString))
-        throw new InvalidOperationException("Storage:BlobConnectionString is not configured.");
+    var connectionString = blobConnectionString;
     var containerName = builder.Configuration["Storage:ContainerName"] ?? "building-documents";
     return new AzureBlobDocumentStorage(connectionString, containerName);
 });
@@ -278,8 +285,8 @@ if (app.Urls.Any(url => url.StartsWith("https://", StringComparison.OrdinalIgnor
     app.UseHttpsRedirection();
 }
 
-app.UseRateLimiter();
 app.UseCors("BlazorClient");
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

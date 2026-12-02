@@ -13,9 +13,9 @@ namespace BuildingManager.Api.Controllers;
 [Authorize(Policy = AuthPolicies.BuildingAccess)]
 public class DocumentsController : ControllerBase
 {
-        private const long MaxRequestBytes = 26L * 1024 * 1024;
+    private const long MaxRequestBytes = 26L * 1024 * 1024;
 
-        private static readonly Dictionary<string, string> AllowedTypes = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, string> AllowedTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         [".pdf"] = "application/pdf",
         [".png"] = "image/png",
@@ -38,7 +38,7 @@ public class DocumentsController : ControllerBase
         _logger = logger;
     }
 
-        [HttpGet]
+    [HttpGet]
     public async Task<ActionResult<IEnumerable<DocumentInfo>>> GetDocuments(string buildingId)
     {
         var documents = await Grain(buildingId).GetDocumentsAsync();
@@ -55,16 +55,19 @@ public class DocumentsController : ControllerBase
         IFormFile file, [FromForm] DocumentFolder folder, [FromForm] DocumentAccessLevel accessLevel,
         [FromForm] string? description)
     {
-
         var fileName = Path.GetFileName(file?.FileName ?? string.Empty).Trim();
         if (file is null || file.Length == 0 || string.IsNullOrEmpty(fileName))
             return BadRequestProblem("Choose a file to upload.");
+        if (description?.Length > 500)
+            return BadRequestProblem("The description is too long (500 characters at most).");
 
         var extension = Path.GetExtension(fileName);
         if (!AllowedTypes.TryGetValue(extension, out var contentType))
             return BadRequestProblem("Only PDF and image files (PDF, PNG, JPG, WebP, GIF, HEIC) can be uploaded.");
         if (file.Length > BuildingDocumentLimits.MaxDocumentSizeBytes)
             return BadRequestProblem($"A document may be at most {BuildingDocumentLimits.MaxDocumentSizeBytes / (1024 * 1024)} MB.");
+
+        await Grain(buildingId).GetSummaryAsync();
 
         var documentId = Guid.NewGuid();
         await using var stream = file.OpenReadStream();
@@ -79,7 +82,6 @@ public class DocumentsController : ControllerBase
             Folder = folder,
             AccessLevel = accessLevel,
             Description = description,
-
             UploadedBy = Guid.TryParse(User.FindFirst("sub")?.Value, out var userId) ? userId : Guid.Empty,
             UploadedByName = User.FindFirst("name")?.Value,
             UploadedAt = DateTime.UtcNow
@@ -91,7 +93,6 @@ public class DocumentsController : ControllerBase
         }
         catch
         {
-
             try
             {
                 await _storage.DeleteAsync(buildingId, documentId);
@@ -106,7 +107,7 @@ public class DocumentsController : ControllerBase
         return StatusCode(StatusCodes.Status201Created, document);
     }
 
-        [HttpGet("{documentId:guid}/content")]
+    [HttpGet("{documentId:guid}/content")]
     public async Task<IActionResult> Download(string buildingId, Guid documentId)
     {
         var document = await Grain(buildingId).GetDocumentAsync(documentId);
@@ -121,8 +122,9 @@ public class DocumentsController : ControllerBase
     [Authorize(Policy = AuthPolicies.ManageOnly)]
     public async Task<IActionResult> Delete(string buildingId, Guid documentId)
     {
-        await Grain(buildingId).RemoveDocumentAsync(documentId);
+        await Grain(buildingId).GetDocumentAsync(documentId);
         await _storage.DeleteAsync(buildingId, documentId);
+        await Grain(buildingId).RemoveDocumentAsync(documentId);
         return Ok();
     }
 

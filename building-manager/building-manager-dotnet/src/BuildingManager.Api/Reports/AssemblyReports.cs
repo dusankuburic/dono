@@ -1,3 +1,4 @@
+using System.Globalization;
 using BuildingManager.Core.Enums;
 using BuildingManager.Orleans.Interfaces;
 using QuestPDF.Fluent;
@@ -8,6 +9,9 @@ namespace BuildingManager.Api.Reports;
 
 public class AssemblyReportGenerator
 {
+    private const float LineSpacing = 4;
+    private const float SectionGap = 12;
+
     static AssemblyReportGenerator() => QuestPDF.Settings.License = LicenseType.Community;
 
     public byte[] NoticePdf(BuildingSummary building, AssemblyDetails assembly)
@@ -18,34 +22,35 @@ public class AssemblyReportGenerator
             {
                 page.Column(column =>
                 {
+                    column.Spacing(LineSpacing);
                     column.Item().Text(
                         $"An owners' assembly of the residential community {building.Name} will be held:");
-                    column.Spacing(12);
+                    Gap(column);
 
                     Meta(column, "Date and time", $"{assembly.Date:dd.MM.yyyy HH:mm} (UTC)");
                     Meta(column, "Location", assembly.Location);
                     Meta(column, "Session", SessionLabel(assembly.SessionType));
-                    column.Spacing(12);
+                    Gap(column);
 
                     column.Item().Text("Agenda").FontSize(12).SemiBold();
                     foreach (var item in assembly.Agenda.OrderBy(a => a.Order))
                     {
-                        column.Item().Text($"{item.Order}. {item.Title}");
+                        column.Item().PaddingTop(4).Text($"{item.Order}. {item.Title}");
                         if (!string.IsNullOrWhiteSpace(item.Description))
                         {
                             column.Item().PaddingLeft(16).Text(item.Description.Trim()).FontSize(9).FontColor(Colors.Grey.Darken2);
                         }
                     }
-                    column.Spacing(12);
+                    Gap(column);
 
                     column.Item().Text(
                         "All owners may attend in person, through a representative with a written proxy, " +
                         "or cast a written vote in advance, per the Law on Housing of the Republic of Serbia.")
                         .FontSize(9).FontColor(Colors.Grey.Darken2);
-                    column.Spacing(24);
+                    Gap(column);
 
-                    column.Item().Text("Posted on the building's notice board on: ______________________");
-                    column.Item().PaddingTop(6).Text("(signed by the manager)").FontSize(9).FontColor(Colors.Grey.Darken2);
+                    column.Item().PaddingTop(20).Text("Posted on the building's notice board on: ______________________");
+                    column.Item().Text("(signed by the manager)").FontSize(9).FontColor(Colors.Grey.Darken2);
                 });
             });
         }).GeneratePdf();
@@ -59,11 +64,12 @@ public class AssemblyReportGenerator
             {
                 page.Column(column =>
                 {
+                    column.Spacing(LineSpacing);
                     column.Item().Text(
                         assembly.CompletedAt is { } completed
                             ? $"Held on {assembly.Date:dd.MM.yyyy HH:mm} (UTC), minutes closed {completed:dd.MM.yyyy}."
                             : $"Held on {assembly.Date:dd.MM.yyyy HH:mm} (UTC) — not yet closed.");
-                    column.Spacing(10);
+                    Gap(column);
 
                     Meta(column, "Location", assembly.Location);
                     Meta(column, "Session", SessionLabel(assembly.SessionType));
@@ -71,9 +77,10 @@ public class AssemblyReportGenerator
                     {
                         Meta(column, "Attendance",
                             $"{assembly.PresentVotes:0.##} of {assembly.EligibleVotes:0.##} voting shares " +
-                            $"(required {assembly.QuorumPercentage:0}%) — quorum " + (quorum ? "achieved" : "NOT achieved"));
+                            $"({assembly.QuorumPercentage.ToString("0.#", CultureInfo.InvariantCulture)}% present, " +
+                            $"{QuorumRequirement(assembly.SessionType)} required) — quorum " + (quorum ? "achieved" : "NOT achieved"));
                     }
-                    column.Spacing(12);
+                    Gap(column);
 
                     column.Item().Text("Attendance").FontSize(12).SemiBold();
                     if (assembly.Attendance.Count == 0)
@@ -92,6 +99,13 @@ public class AssemblyReportGenerator
                                 columns.RelativeColumn(3);
                                 columns.RelativeColumn(2);
                             });
+                            table.Header(header =>
+                            {
+                                foreach (var heading in new[] { "Unit", "Attendee", "Type", "Proxy holder", "Votes" })
+                                {
+                                    header.Cell().Background(Colors.Grey.Lighten3).Padding(3).Text(heading).FontSize(8).SemiBold();
+                                }
+                            });
                             foreach (var (unit, attendee, type, proxy, share) in assembly.Attendance.Select(a =>
                                          (a.UnitNumber, a.AttendeeName ?? "", AttendanceLabel(a.Type),
                                              a.ProxyHolderName ?? "", a.VotingShare)))
@@ -100,11 +114,11 @@ public class AssemblyReportGenerator
                                 Cell(table, attendee);
                                 Cell(table, type);
                                 Cell(table, proxy);
-                                Cell(table, $"{share:0.##}");
+                                Cell(table, share.ToString("0.##", CultureInfo.InvariantCulture));
                             }
                         });
                     }
-                    column.Spacing(12);
+                    Gap(column);
 
                     column.Item().Text("Agenda and decisions").FontSize(12).SemiBold();
                     foreach (var item in assembly.Agenda.OrderBy(a => a.Order))
@@ -118,7 +132,7 @@ public class AssemblyReportGenerator
                         {
                             var decision = item.IsFinalized
                                 ? $"{ResultLabel(item.Result)} ({VotingLabel(item.VotingType)}); " +
-                                  $"for {item.VotesFor:0.##}, against {item.VotesAgainst:0.##}, abstained {item.VotesAbstain:0.##}"
+                                  $"for {Number(item.VotesFor)}, against {Number(item.VotesAgainst)}, abstained {Number(item.VotesAbstain)}"
                                 : "Not decided";
                             column.Item().PaddingLeft(12).Text(decision).FontSize(9).FontColor(Colors.Grey.Darken2);
                         }
@@ -130,13 +144,13 @@ public class AssemblyReportGenerator
 
                     if (!string.IsNullOrWhiteSpace(assembly.Notes))
                     {
-                        column.Spacing(10);
+                        Gap(column);
                         column.Item().Text("Notes").FontSize(12).SemiBold();
                         column.Item().Text(assembly.Notes.Trim()).FontSize(9);
                     }
 
-                    column.Spacing(28);
-                    column.Item().Row(row =>
+                    Gap(column);
+                    column.Item().PaddingTop(30).Row(row =>
                     {
                         row.RelativeItem().Column(sign => { Signature(sign, "Meeting chair (manager)"); });
                         row.ConstantItem(48);
@@ -146,6 +160,10 @@ public class AssemblyReportGenerator
             });
         }).GeneratePdf();
     }
+
+    private static void Gap(ColumnDescriptor column) => column.Item().Height(SectionGap);
+
+    private static string Number(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 
     private static void Page(IDocumentContainer container, string title, BuildingSummary building,
         Action<IContainer> content)
@@ -171,7 +189,8 @@ public class AssemblyReportGenerator
                 text.CurrentPageNumber().FontSize(8).FontColor(Colors.Grey.Darken1);
                 text.Span(" of ").FontSize(8).FontColor(Colors.Grey.Darken1);
                 text.TotalPages().FontSize(8).FontColor(Colors.Grey.Darken1);
-                text.Span($" · generated {DateTime.UtcNow:dd.MM.yyyy}").FontSize(8).FontColor(Colors.Grey.Darken1);
+                text.Span($" · generated {DateTime.UtcNow.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)}")
+                    .FontSize(8).FontColor(Colors.Grey.Darken1);
             });
         });
     }
@@ -197,6 +216,9 @@ public class AssemblyReportGenerator
     internal static string SessionLabel(SessionType session) =>
         session == SessionType.Repeated ? "Repeated session" : "First session";
 
+    public static string QuorumRequirement(SessionType session) =>
+        session == SessionType.Repeated ? "one third" : "51%";
+
     internal static string AttendanceLabel(AttendanceType type) => type switch
     {
         AttendanceType.InPerson => "In person",
@@ -210,6 +232,7 @@ public class AssemblyReportGenerator
     {
         VoteResult.Passed => "ADOPTED",
         VoteResult.Failed => "REJECTED",
+        VoteResult.NotApplicable => "not voted on",
         _ => "pending"
     };
 

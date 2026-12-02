@@ -104,6 +104,36 @@ public class ReportGenerationTests
         sheet.Cell(8, 4).GetValue<decimal>().Should().Be(1500m);
     }
 
+    [Fact]
+    public void Fee_Status_Totals_Count_Overpayments_And_Payments_Without_A_Fee()
+    {
+        var status = FeeStatus() with
+        {
+            Units = new List<UnitPaymentStatus>
+            {
+                new() { UnitNumber = "1", AreaM2 = 100m, Expected = 1200m, Paid = 2400m, Standing = PaymentStanding.Paid },
+                new() { UnitNumber = "2", AreaM2 = 50m, Expected = 0m, Paid = 500m, Standing = PaymentStanding.NoFee }
+            }
+        };
+
+        var bytes = new FinanceReportGenerator().FeeStatusExcel(Building, status);
+        using var workbook = new XLWorkbook(new MemoryStream(bytes));
+
+        workbook.Worksheets.First().Cell(7, 4).GetValue<decimal>().Should().Be(2900m, "the total is the sum of the Paid column");
+    }
+
+    [Fact]
+    public void Minutes_State_The_Required_Quorum_Not_The_Achieved_One()
+    {
+        var assembly = Assembly() with { PresentVotes = 40m, QuorumPercentage = 40m, QuorumAchieved = false };
+
+        var pdf = new AssemblyReportGenerator().MinutesPdf(Building, assembly);
+
+        Signature(pdf).Should().Be("%PDF-");
+        AssemblyReportGenerator.QuorumRequirement(SessionType.First).Should().Be("51%");
+        AssemblyReportGenerator.QuorumRequirement(SessionType.Repeated).Should().Be("one third");
+    }
+
         private static string Signature(byte[] pdf) =>
         System.Text.Encoding.ASCII.GetString(pdf, 0, 5);
 }

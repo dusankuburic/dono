@@ -136,7 +136,8 @@ public enum VoteResult
 {
     Pending = 1,
     Passed = 2,
-    Failed = 3
+    Failed = 3,
+    NotApplicable = 4
 }
 
 public enum AttendanceType

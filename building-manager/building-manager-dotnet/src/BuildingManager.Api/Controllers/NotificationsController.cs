@@ -19,31 +19,37 @@ public class NotificationsController : ControllerBase
 
     [HttpGet]
     public async Task<ActionResult<List<NotificationInfo>>> GetRecent([FromQuery] int limit = 30) =>
-        Ok(await Grain().GetRecentAsync(Math.Clamp(limit, 1, 100)));
+        Email() is { } email
+            ? Ok(await Grain(email).GetRecentAsync(Math.Clamp(limit, 1, 100)))
+            : Unauthorized();
 
     [HttpGet("unread-count")]
     public async Task<ActionResult<int>> GetUnreadCount() =>
-        Ok(await Grain().GetUnreadCountAsync());
+        Email() is { } email
+            ? Ok(await Grain(email).GetUnreadCountAsync())
+            : Unauthorized();
 
     [HttpPut("{notificationId:guid}/read")]
     public async Task<IActionResult> MarkRead(Guid notificationId)
     {
-        await Grain().MarkReadAsync(notificationId);
+        if (Email() is not { } email)
+            return Unauthorized();
+
+        await Grain(email).MarkReadAsync(notificationId);
         return Ok();
     }
 
     [HttpPut("read-all")]
     public async Task<IActionResult> MarkAllRead()
     {
-        await Grain().MarkAllReadAsync();
+        if (Email() is not { } email)
+            return Unauthorized();
+
+        await Grain(email).MarkAllReadAsync();
         return Ok();
     }
 
-        private INotificationGrain Grain()
-    {
-        var email = User.FindFirst("email")?.Value?.Trim().ToLowerInvariant();
-        if (string.IsNullOrEmpty(email))
-            throw new InvalidOperationException("The token has no email claim.");
-        return _grainFactory.GetGrain<INotificationGrain>(email);
-    }
+    private string? Email() => User.FindFirst("email")?.Value?.Trim().ToLowerInvariant();
+
+    private INotificationGrain Grain(string email) => _grainFactory.GetGrain<INotificationGrain>(email);
 }
